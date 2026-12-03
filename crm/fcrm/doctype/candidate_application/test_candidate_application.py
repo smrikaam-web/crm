@@ -6,14 +6,17 @@ import zipfile
 from unittest.mock import patch
 
 import frappe
+
 from crm.api.candidate_application import (
 	MAX_RESUME_SIZE_BYTES,
 	download_resume,
 	get_candidate_application_detail,
 	get_candidate_applications,
+	send_candidate_application_notification,
 	submit_application,
 	update_application_status,
 )
+from crm.api.notifications import get_notifications
 from crm.tests import CRMTestCase as FrappeTestCase
 
 
@@ -224,3 +227,40 @@ class TestCandidateApplication(FrappeTestCase):
 			# Notification helper catches its own exceptions; even if called directly, submission succeeds
 			res = self._submit()
 			self.assertEqual(res.get("status"), "success")
+
+	def test_notification_creation_routing_and_dedup(self):
+		res = self._submit(applicant_name="Neha Kapoor", preferred_job_function="QA Engineer")
+		self.assertEqual(res.get("status"), "success")
+		app_id = res["application_id"]
+
+		notifs = frappe.get_all(
+			"CRM Notification",
+			filters={"reference_doctype": "Candidate Application", "reference_name": app_id},
+			fields=["name", "to_user", "notification_text", "type", "read"],
+		)
+		self.assertTrue(len(notifs) >= 1)
+		target_user = notifs[0]["to_user"]
+		self.assertEqual(notifs[0]["type"], "Assignment")
+		self.assertEqual(notifs[0]["read"], 0)
+		self.assertIn("Neha Kapoor", notifs[0]["notification_text"])
+
+		# Calling notification helper again must not create duplicates for the same application
+		doc = frappe.get_doc("Candidate Application", app_id)
+		send_candidate_application_notification(doc)
+		notifs_after = frappe.get_all(
+			"CRM Notification",
+			filters={"reference_doctype": "Candidate Application", "reference_name": app_id},
+		)
+		self.assertEqual(len(notifs_after), len(notifs))
+
+		# Notification bell API returns the item with CandidateApplicationDetail routing
+		frappe.set_user(target_user)
+		bell_items = get_notifications()
+		matching = [
+			n
+			for n in bell_items
+			if n.get("reference_doctype") == "candidate_application" and n.get("reference_name") == app_id
+		]
+		self.assertEqual(len(matching), 1)
+		self.assertEqual(matching[0]["route_name"], "CandidateApplicationDetail")
+		self.assertIn("Neha Kapoor", matching[0]["notification_text"])

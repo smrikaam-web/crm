@@ -1,18 +1,21 @@
 # Copyright (c) 2026, Smrikaam and Contributors
 # See license.txt
 
-from unittest.mock import patch
-from email.header import decode_header, make_header
 import email
+from email.header import decode_header, make_header
+from unittest.mock import patch
+
 import frappe
-from crm.tests import CRMTestCase as FrappeTestCase
+
 from crm.api.booking_hub import (
+	NOTIFICATION_RECIPIENT,
+	NOTIFICATION_RECIPIENTS,
+	NOTIFICATION_SUBJECT,
 	create_booking,
 	send_booking_email_notification,
-	NOTIFICATION_RECIPIENTS,
-	NOTIFICATION_RECIPIENT,
-	NOTIFICATION_SUBJECT,
+	submit_talent_enquiry,
 )
+from crm.tests import CRMTestCase as FrappeTestCase
 
 
 class TestWebsiteBooking(FrappeTestCase):
@@ -199,7 +202,7 @@ class TestWebsiteBooking(FrappeTestCase):
 				"phone": "+91 88776 65544",
 				"company_name": "Nair Systems",
 				"appointment_date": "2026-12-20",
-				"appointment_time=" : "01:00 PM",
+				"appointment_time=": "01:00 PM",
 				"appointment_time": "01:00 PM",
 				"message": "Consulting consultation.",
 			}
@@ -222,3 +225,105 @@ class TestWebsiteBooking(FrappeTestCase):
 
 		recipients = {r["recipient"] for r in queue_records}
 		self.assertEqual(recipients, {"smrikaam@gmail.com", "sam.walker@smrikaam.com"})
+
+	def _ensure_source(self, source_id, source_name, domain):
+		if frappe.db.exists("Website Booking Source", source_id):
+			frappe.db.set_value(
+				"Website Booking Source",
+				source_id,
+				{"source_name": source_name, "domain": domain, "is_active": 1},
+				update_modified=False,
+			)
+			return frappe.get_doc("Website Booking Source", source_id)
+		doc = frappe.new_doc("Website Booking Source")
+		doc.source_id = source_id
+		doc.source_name = source_name
+		doc.domain = domain
+		doc.is_active = 1
+		doc.generate_credentials()
+		doc.insert(ignore_permissions=True)
+		return doc
+
+	def test_workforce_smrikaam_com_accepted_and_explicit_source_preserved(self):
+		"""https://smrikaam.com is accepted for src_smrikaam_workforce and preserves explicit source_id."""
+		self._ensure_source("src_smrikaam_workforce", "Smrikaam Workforce", "smrikaamworkforce.com")
+		self._ensure_source("src_smrikaam", "Smrikaam", "smrikaam.com")
+		frappe.cache().delete_keys("booking_dedup_*")
+		frappe.cache().delete_keys("rate_limit_booking_*")
+
+		res = submit_talent_enquiry(
+			source_id="src_smrikaam_workforce",
+			request_domain="https://smrikaam.com",
+			source_website="https://smrikaam.com/workforce",
+			customer_name="Kiran Rao",
+			company_name="Rao Tech",
+			email=f"kiran.{frappe.generate_hash(length=6)}@example.com",
+			phone="+91 9876543211",
+			hiring_requirement="Contract Staffing",
+		)
+		self.assertEqual(res.get("status"), "success")
+		self.assertEqual(res.get("submission_type"), "Talent Shortlist Enquiry")
+		doc = frappe.get_doc("Website Booking", res["booking_id"])
+		self.assertEqual(doc.source, "src_smrikaam_workforce")
+
+		# Even without explicit source_id, Talent Shortlist from smrikaam.com maps to src_smrikaam_workforce
+		res_auto = submit_talent_enquiry(
+			request_domain="https://smrikaam.com",
+			source_website="https://smrikaam.com/workforce",
+			customer_name="Meena Iyer",
+			company_name="Iyer Labs",
+			email=f"meena.{frappe.generate_hash(length=6)}@example.com",
+			phone="+91 9876543212",
+			hiring_requirement="Full-time",
+		)
+		self.assertEqual(res_auto.get("status"), "success")
+		doc_auto = frappe.get_doc("Website Booking", res_auto["booking_id"])
+		self.assertEqual(doc_auto.source, "src_smrikaam_workforce")
+
+	def test_workforce_unrelated_domain_rejected_and_smrikaam_mapping_preserved(self):
+		"""Unrelated domains remain rejected and Book a Call on smrikaam.com still maps to src_smrikaam."""
+		self._ensure_source("src_smrikaam_workforce", "Smrikaam Workforce", "smrikaamworkforce.com")
+		self._ensure_source("src_smrikaam", "Smrikaam", "smrikaam.com")
+		self._ensure_source("src_bitxhift", "BitXhift", "bitxhift.com")
+		frappe.cache().delete_keys("booking_dedup_*")
+		frappe.cache().delete_keys("rate_limit_booking_*")
+
+		# Unrelated domain rejected for src_smrikaam_workforce
+		res_bad_wf = submit_talent_enquiry(
+			source_id="src_smrikaam_workforce",
+			request_domain="https://untrusted-site.example",
+			customer_name="Bad Actor",
+			company_name="Evil Corp",
+			email="bad@example.com",
+			phone="+91 9000000001",
+		)
+		self.assertEqual(res_bad_wf.get("status"), "error")
+		self.assertEqual(res_bad_wf.get("error_code"), "DOMAIN_MISMATCH")
+
+		# smrikaam.com is NOT accepted for unrelated sources like src_bitxhift
+		res_bad_bx = create_booking(
+			source_id="src_bitxhift",
+			request_domain="https://smrikaam.com",
+			customer_name="Cross Origin",
+			email="cross@example.com",
+			phone="+91 9000000002",
+			appointment_date="2026-12-22",
+			appointment_time="10:00 AM",
+		)
+		self.assertEqual(res_bad_bx.get("status"), "error")
+		self.assertEqual(res_bad_bx.get("error_code"), "DOMAIN_MISMATCH")
+
+		# Existing Smrikaam Book a Call source mapping remains unchanged
+		res_smrikaam = create_booking(
+			request_domain="https://smrikaam.com",
+			source_website="https://smrikaam.com/",
+			customer_name="Arjun Das",
+			email=f"arjun.{frappe.generate_hash(length=6)}@example.com",
+			phone="+91 9876543213",
+			appointment_date="2026-12-23",
+			appointment_time="02:00 PM",
+		)
+		self.assertEqual(res_smrikaam.get("status"), "success")
+		self.assertEqual(res_smrikaam.get("submission_type"), "Book a Call")
+		doc_smrikaam = frappe.get_doc("Website Booking", res_smrikaam["booking_id"])
+		self.assertEqual(doc_smrikaam.source, "src_smrikaam")

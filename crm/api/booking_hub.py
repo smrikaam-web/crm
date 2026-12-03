@@ -134,7 +134,7 @@ def create_booking(**kwargs):
 		_get_header("X-Booking-API-Secret") or _get_header("X-API-Secret") or params.get("api_secret")
 	)
 
-	source_id = _get_header("X-Booking-Source-ID") or params.get("source_id")
+	source_id = (_get_header("X-Booking-Source-ID") or params.get("source_id") or "").strip()
 
 	# Auto-resolve source_id from origin/website if not explicitly provided
 	if not source_id:
@@ -147,14 +147,14 @@ def create_booking(**kwargs):
 			or ""
 		)
 		cleaned_domain = clean_domain_string(req_domain)
-		if "workforce" in cleaned_domain or "staffing" in cleaned_domain:
+		if submission_type == "Talent Shortlist Enquiry":
+			source_id = "src_smrikaam_workforce"
+		elif "workforce" in cleaned_domain or "staffing" in cleaned_domain:
 			source_id = "src_smrikaam_workforce"
 		elif "bitxhift" in cleaned_domain:
 			source_id = "src_bitxhift"
 		elif "smrikaam" in cleaned_domain:
 			source_id = "src_smrikaam"
-		elif submission_type == "Talent Shortlist Enquiry":
-			source_id = "src_smrikaam_workforce"
 
 	if not source_id:
 		_set_status(400)
@@ -225,9 +225,12 @@ def create_booking(**kwargs):
 		cleaned_req_domain = clean_domain_string(request_domain)
 		cleaned_source_domain = clean_domain_string(source.domain)
 		is_dev = cleaned_req_domain in ["localhost", "127.0.0.1", "0.0.0.0"]
-		is_workforce_alias = cleaned_source_domain == "smrikaamworkforce.com" and cleaned_req_domain in [
+		is_workforce_alias = (
+			source.name == "src_smrikaam_workforce" or cleaned_source_domain == "smrikaamworkforce.com"
+		) and cleaned_req_domain in [
 			"staffing-service.vercel.app",
 			"smrikaamworkforce.com",
+			"smrikaam.com",
 		]
 		if not is_dev and not is_workforce_alias and cleaned_req_domain != cleaned_source_domain:
 			if not cleaned_req_domain.endswith("." + cleaned_source_domain):
