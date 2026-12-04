@@ -1,0 +1,154 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-04 15:45:00.000000",
+ "default_view": "List",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "section_break_general",
+  "provider_name",
+  "enabled",
+  "column_break_general",
+  "connection_status",
+  "last_successful_test",
+  "section_break_credentials",
+  "api_key",
+  "api_secret",
+  "column_break_credentials",
+  "account_identifier",
+  "default_outbound_number",
+  "section_break_webhook",
+  "webhook_url",
+  "column_break_webhook",
+  "webhook_status"
+ ],
+ "fields": [
+  {
+   "fieldname": "section_break_general",
+   "fieldtype": "Section Break",
+   "label": "Provider Status"
+  },
+  {
+   "default": "JustCall",
+   "fieldname": "provider_name",
+   "fieldtype": "Data",
+   "label": "Provider Name",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled"
+  },
+  {
+   "fieldname": "column_break_general",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Not Connected",
+   "fieldname": "connection_status",
+   "fieldtype": "Select",
+   "label": "Connection Status",
+   "options": "Not Connected\nConnected\nFailed",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_successful_test",
+   "fieldtype": "Datetime",
+   "label": "Last Successful Connection Test",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_credentials",
+   "fieldtype": "Section Break",
+   "label": "API Credentials"
+  },
+  {
+   "depends_on": "enabled",
+   "fieldname": "api_key",
+   "fieldtype": "Data",
+   "label": "API Key",
+   "permlevel": 1
+  },
+  {
+   "depends_on": "enabled",
+   "fieldname": "api_secret",
+   "fieldtype": "Password",
+   "label": "API Secret",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "column_break_credentials",
+   "fieldtype": "Column Break"
+  },
+  {
+   "depends_on": "enabled",
+   "fieldname": "account_identifier",
+   "fieldtype": "Data",
+   "label": "Account / Workspace Identifier"
+  },
+  {
+   "depends_on": "enabled",
+   "fieldname": "default_outbound_number",
+   "fieldtype": "Data",
+   "label": "Default Outbound Number",
+   "options": "Phone"
+  },
+  {
+   "fieldname": "section_break_webhook",
+   "fieldtype": "Section Break",
+   "label": "Webhook Configuration"
+  },
+  {
+   "fieldname": "webhook_url",
+   "fieldtype": "Data",
+   "label": "Webhook URL",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_webhook",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Not Configured",
+   "fieldname": "webhook_status",
+   "fieldtype": "Select",
+   "label": "Webhook Status",
+   "options": "Not Configured\nActive\nError",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-12-04 15:45:00.000000",
+ "modified_by": "Administrator",
+ "module": "FCRM",
+ "name": "CRM JustCall Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "System Manager",
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

@@ -13,6 +13,7 @@
   "default_medium",
   "section_break_ozjn",
   "twilio_number",
+  "justcall_number",
   "call_receiving_device",
   "column_break_aydj",
   "exotel_number",
@@ -76,6 +77,12 @@
    "options": "Phone"
   },
   {
+   "fieldname": "justcall_number",
+   "fieldtype": "Data",
+   "label": "JustCall Number",
+   "options": "Phone"
+  },
+  {
    "fieldname": "phone_nos",
    "fieldtype": "Table",
    "label": "Phone Numbers",
@@ -85,7 +92,7 @@
    "fieldname": "default_medium",
    "fieldtype": "Select",
    "label": "Default Medium",
-   "options": "\nTwilio\nExotel"
+   "options": "\nTwilio\nExotel\nJustCall"
   },
   {
    "default": "Computer",

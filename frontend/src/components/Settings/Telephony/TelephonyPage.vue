@@ -11,10 +11,15 @@
     v-else-if="step === 'exotel-settings'"
     @updateStep="updateStep"
   />
+  <JustCallSettings
+    v-else-if="step === 'justcall-settings'"
+    @updateStep="updateStep"
+  />
 </template>
 <script setup>
 import TelephonySettings from './TelephonySettings.vue'
 import ExotelSettings from './ExotelSettings.vue'
+import JustCallSettings from './JustCallSettings.vue'
 import TwilioSettings from './TwilioSettings.vue'
 import { ref } from 'vue'
 

@@ -24,6 +24,66 @@
     v-model:updatedPageCount="updatedPageCount"
     doctype="CRM Call Log"
   />
+  <div
+    class="mx-3 sm:mx-5 mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-outline-gray-2 bg-surface-gray-1 px-3 py-2 text-xs"
+  >
+    <select
+      v-model="quickFilters.telephony_medium"
+      class="rounded border border-outline-gray-2 bg-surface-white px-2 py-1 text-xs"
+      @change="applyQuickFilters"
+    >
+      <option value="">{{ __('All Providers') }}</option>
+      <option value="Twilio">Twilio</option>
+      <option value="JustCall">JustCall</option>
+      <option value="Exotel">Exotel</option>
+      <option value="Manual">Manual</option>
+    </select>
+    <select
+      v-model="quickFilters.type"
+      class="rounded border border-outline-gray-2 bg-surface-white px-2 py-1 text-xs"
+      @change="applyQuickFilters"
+    >
+      <option value="">{{ __('All Directions') }}</option>
+      <option value="Incoming">{{ __('Incoming') }}</option>
+      <option value="Outgoing">{{ __('Outgoing') }}</option>
+    </select>
+    <select
+      v-model="quickFilters.status"
+      class="rounded border border-outline-gray-2 bg-surface-white px-2 py-1 text-xs"
+      @change="applyQuickFilters"
+    >
+      <option value="">{{ __('All Statuses') }}</option>
+      <option value="Initiated">Initiated</option>
+      <option value="Ringing">Ringing</option>
+      <option value="In Progress">In Progress</option>
+      <option value="Completed">Completed</option>
+      <option value="Failed">Failed</option>
+      <option value="Busy">Busy</option>
+      <option value="No Answer">No Answer</option>
+      <option value="Canceled">Canceled</option>
+    </select>
+    <input
+      v-model="quickFilters.phone"
+      type="text"
+      :placeholder="__('Filter phone number')"
+      class="rounded border border-outline-gray-2 bg-surface-white px-2 py-1 text-xs"
+      @keydown.enter.prevent="applyQuickFilters"
+      @blur="applyQuickFilters"
+    />
+    <input
+      v-model="quickFilters.date"
+      type="date"
+      class="rounded border border-outline-gray-2 bg-surface-white px-2 py-1 text-xs"
+      @change="applyQuickFilters"
+    />
+    <Button
+      v-if="hasQuickFilters"
+      size="sm"
+      variant="ghost"
+      :label="__('Clear')"
+      @click="clearQuickFilters"
+    />
+  </div>
   <CallLogsListView
     v-if="callLogs.data && rows.length"
     ref="callLogsListView"
@@ -92,6 +152,57 @@ const loadMore = ref(1)
 const triggerResize = ref(1)
 const updatedPageCount = ref(20)
 const viewControls = ref(null)
+const quickFilters = ref({
+  telephony_medium: '',
+  type: '',
+  status: '',
+  phone: '',
+  date: '',
+})
+
+const hasQuickFilters = computed(() =>
+  Object.values(quickFilters.value).some((v) => Boolean(v && String(v).trim())),
+)
+
+function applyQuickFilters() {
+  if (!callLogs.value?.params) return
+  const nextFilters = { ...(callLogs.value.params.filters || {}) }
+  delete nextFilters.telephony_medium
+  delete nextFilters.type
+  delete nextFilters.status
+  delete nextFilters.creation
+  delete nextFilters.from
+
+  if (quickFilters.value.telephony_medium) {
+    nextFilters.telephony_medium = quickFilters.value.telephony_medium
+  }
+  if (quickFilters.value.type) {
+    nextFilters.type = quickFilters.value.type
+  }
+  if (quickFilters.value.status) {
+    nextFilters.status = quickFilters.value.status
+  }
+  if (quickFilters.value.phone && quickFilters.value.phone.trim()) {
+    nextFilters.from = ['like', `%${quickFilters.value.phone.trim()}%`]
+  }
+  if (quickFilters.value.date) {
+    nextFilters.creation = ['>=', `${quickFilters.value.date} 00:00:00`]
+  }
+
+  callLogs.value.params.filters = nextFilters
+  callLogs.value.reload?.()
+}
+
+function clearQuickFilters() {
+  quickFilters.value = {
+    telephony_medium: '',
+    type: '',
+    status: '',
+    phone: '',
+    date: '',
+  }
+  applyQuickFilters()
+}
 
 const rows = computed(() => {
   if (

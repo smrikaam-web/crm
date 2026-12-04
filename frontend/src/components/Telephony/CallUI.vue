@@ -1,12 +1,9 @@
 <template>
   <TwilioCallUI ref="twilio" />
   <ExotelCallUI ref="exotel" />
+  <JustCallCallUI ref="justcall" />
 
-  <Dialog
-    v-model:open="show"
-    :title="__('Dial Pad')"
-    :size="'sm'"
-  >
+  <Dialog v-model:open="show" :title="__('Dial Pad')" :size="'sm'">
     <template #default>
       <div class="flex flex-col gap-4 select-none">
         <!-- Number display & input field -->
@@ -42,7 +39,9 @@
                     stroke-linecap="round"
                     stroke-linejoin="round"
                   >
-                    <path d="M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z" />
+                    <path
+                      d="M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z"
+                    />
                     <line x1="18" y1="9" x2="12" y2="15" />
                     <line x1="12" y1="9" x2="18" y2="15" />
                   </svg>
@@ -82,7 +81,15 @@
             v-model="callMedium"
             type="select"
             :label="__('Calling Medium')"
-            :options="['Twilio', 'Exotel']"
+            :options="enabledIntegrations.map((i) => i.label)"
+          />
+          <FormControl
+            v-if="callMedium === 'JustCall'"
+            v-model="selectedJustCallNumber"
+            type="select"
+            :label="__('Select JustCall Number')"
+            :options="justCallNumberOptions"
+            :placeholder="__('Choose a business number')"
           />
           <FormControl
             v-model="isDefaultMedium"
@@ -90,9 +97,26 @@
             :label="__('Make {0} as default calling medium', [callMedium])"
           />
         </div>
-        <div v-else class="flex items-center justify-between text-xs text-ink-gray-5 px-1">
-          <span>{{ __('Calling medium') }}</span>
-          <span class="font-medium text-ink-gray-8">{{ callMedium || 'Twilio' }}</span>
+        <div
+          v-else
+          class="flex flex-col gap-2 pt-1 border-t border-surface-gray-3"
+        >
+          <div
+            class="flex items-center justify-between text-xs text-ink-gray-5 px-1"
+          >
+            <span>{{ __('Calling medium') }}</span>
+            <span class="font-medium text-ink-gray-8">{{
+              callMedium || 'Twilio'
+            }}</span>
+          </div>
+          <FormControl
+            v-if="callMedium === 'JustCall'"
+            v-model="selectedJustCallNumber"
+            type="select"
+            :label="__('Select JustCall Number')"
+            :options="justCallNumberOptions"
+            :placeholder="__('Choose a business number')"
+          />
         </div>
 
         <!-- Action Buttons: Cancel and Call -->
@@ -125,6 +149,7 @@
 <script setup>
 import TwilioCallUI from '@/components/Telephony/TwilioCallUI.vue'
 import ExotelCallUI from '@/components/Telephony/ExotelCallUI.vue'
+import JustCallCallUI from '@/components/Telephony/JustCallCallUI.vue'
 import PhoneIcon from '@/components/Icons/PhoneIcon.vue'
 import { defaultCallingMedium, useTelephony } from '@/composables/telephony'
 import { globalStore } from '@/stores/global'
@@ -141,10 +166,22 @@ const { isEnabled, isAnyEnabled } = useTelephony()
 
 const twilio = ref(null)
 const exotel = ref(null)
+const justcall = ref(null)
 const phoneInput = ref(null)
 
 const callMedium = ref('Twilio')
 const isDefaultMedium = ref(false)
+const justCallNumbers = ref([])
+const selectedJustCallNumber = ref('')
+
+const justCallNumberOptions = computed(() =>
+  justCallNumbers.value.map((n) => ({
+    label: n.friendly_name
+      ? `${n.phone_number} (${n.friendly_name})`
+      : n.phone_number,
+    value: n.phone_number,
+  })),
+)
 
 const show = ref(false)
 const mobileNumber = ref('')
@@ -156,14 +193,32 @@ const enabledIntegrations = computed(() =>
   [
     { key: 'twilio', label: 'Twilio', ref: twilio },
     { key: 'exotel', label: 'Exotel', ref: exotel },
+    { key: 'justcall', label: 'JustCall', ref: justcall },
   ].filter(({ key }) => isEnabled(key)),
 )
 
 function isCallActive() {
   return Boolean(
     twilio.value?.isCallInProgress?.() ||
-    exotel.value?.isCallInProgress?.()
+      exotel.value?.isCallInProgress?.() ||
+      justcall.value?.isCallInProgress?.(),
   )
+}
+
+async function loadJustCallNumbers() {
+  if (!isEnabled('justcall')) return
+  try {
+    const res = await call(
+      'crm.integrations.justcall.api.get_available_numbers',
+    )
+    justCallNumbers.value = res?.numbers || []
+    if (!selectedJustCallNumber.value) {
+      selectedJustCallNumber.value =
+        res?.default_number || justCallNumbers.value[0]?.phone_number || ''
+    }
+  } catch {
+    justCallNumbers.value = []
+  }
 }
 
 function pressKey(key) {
@@ -194,6 +249,8 @@ function makeCall(number) {
     callMedium.value = enabledIntegrations.value[0]?.label ?? 'Twilio'
   }
 
+  loadJustCallNumbers()
+
   show.value = true
   nextTick(() => {
     phoneInput.value?.focus?.()
@@ -209,7 +266,10 @@ async function makeCallUsing() {
   })
 
   if (!check.canCall) {
-    if (check.reason === 'missing_number' || check.reason === 'invalid_number') {
+    if (
+      check.reason === 'missing_number' ||
+      check.reason === 'invalid_number'
+    ) {
       toast.error(__('Please enter a valid phone number.'))
     } else if (
       check.reason === 'call_already_active' ||
@@ -236,6 +296,11 @@ async function makeCallUsing() {
       await twilio.value?.makeOutgoingCall(numberToCall)
     } else if (callMedium.value === 'Exotel') {
       await exotel.value?.makeOutgoingCall(numberToCall)
+    } else if (callMedium.value === 'JustCall') {
+      await justcall.value?.makeOutgoingCall(
+        numberToCall,
+        selectedJustCallNumber.value,
+      )
     }
   } catch (error) {
     console.error('Failed to make call:', error)

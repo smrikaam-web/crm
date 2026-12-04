@@ -2,11 +2,10 @@
 # For license information, please see license.txt
 
 import frappe
-from frappe import _, generate_hash
-from frappe.model.document import Document
-
 from crm.integrations.api import get_contact_by_phone_number
 from crm.utils import seconds_to_duration
+from frappe import _, generate_hash
+from frappe.model.document import Document
 
 
 class CRMCallLog(Document):
@@ -43,7 +42,10 @@ class CRMCallLog(Document):
 			"Queued",
 			"Canceled",
 		]
-		telephony_medium: DF.Literal["", "Manual", "Twilio", "Exotel"]
+		telephony_medium: DF.Literal["", "Manual", "Twilio", "Exotel", "JustCall"]
+		business_number: DF.Data | None
+		call_outcome: DF.Data | None
+		external_metadata: DF.LongText | None
 		to: DF.Data
 		type: DF.Literal["Incoming", "Outgoing"]
 	# end: auto-generated types
@@ -70,6 +72,12 @@ class CRMCallLog(Document):
 				"key": "receiver",
 				"options": "User",
 				"width": "9rem",
+			},
+			{
+				"label": "Provider",
+				"type": "Select",
+				"key": "telephony_medium",
+				"width": "7rem",
 			},
 			{
 				"label": "Type",
@@ -110,6 +118,7 @@ class CRMCallLog(Document):
 		]
 		rows = [
 			"name",
+			"telephony_medium",
 			"caller",
 			"receiver",
 			"type",
@@ -117,6 +126,8 @@ class CRMCallLog(Document):
 			"duration",
 			"from",
 			"to",
+			"business_number",
+			"call_outcome",
 			"note",
 			"recording_url",
 			"reference_doctype",

@@ -2,14 +2,14 @@ import ipaddress
 import socket
 from urllib.parse import urlparse, urlunparse
 
-import frappe
 import requests
-from frappe import _
-from frappe.query_builder import Order
 from pypika.functions import Replace
 from werkzeug.wrappers import Response
 
+import frappe
 from crm.utils import are_same_phone_number, parse_phone_number
+from frappe import _
+from frappe.query_builder import Order
 
 
 def _get_recording_credentials(telephony_medium: str) -> tuple | None:
@@ -34,6 +34,10 @@ def _get_recording_credentials(telephony_medium: str) -> tuple | None:
 		s = frappe.get_single("CRM Exotel Settings")
 		token = s.get_password("api_token", raise_exception=False)
 		return (s.api_key, token) if s.api_key and token else None
+	elif telephony_medium == "JustCall":
+		s = frappe.get_single("CRM JustCall Settings")
+		secret = s.get_password("api_secret", raise_exception=False)
+		return (s.api_key, secret) if s.api_key and secret else None
 	# manual or unrecognized medium: no provider auth to apply
 	return None
 
@@ -44,6 +48,7 @@ def is_call_integration_enabled():
 		"integrations": {
 			"twilio": bool(frappe.db.get_single_value("CRM Twilio Settings", "enabled")),
 			"exotel": bool(frappe.db.get_single_value("CRM Exotel Settings", "enabled")),
+			"justcall": bool(frappe.db.get_single_value("CRM JustCall Settings", "enabled")),
 		},
 		"default_calling_medium": get_user_default_calling_medium(),
 	}
@@ -82,6 +87,7 @@ def add_note_to_call_log(call_sid: str, note: dict):
 	"""Add/Update note to call log based on call sid."""
 	if isinstance(note, str):
 		import json
+
 		try:
 			note = json.loads(note)
 		except Exception:
@@ -98,6 +104,7 @@ def add_note_to_call_log(call_sid: str, note: dict):
 		else:
 			try:
 				from crm.integrations.twilio.api import find_call_log
+
 				call_log = find_call_log(call_sid)
 			except Exception:
 				pass
@@ -318,7 +325,11 @@ def get_recording_url(call_log_name: str):
 		frappe.throw(_("Recording URL not found"), frappe.DoesNotExistError)
 
 	target_url = log.recording_url
-	if log.telephony_medium == "Twilio" and target_url.startswith("https://api.twilio.com") and not target_url.endswith((".mp3", ".wav")):
+	if (
+		log.telephony_medium == "Twilio"
+		and target_url.startswith("https://api.twilio.com")
+		and not target_url.endswith((".mp3", ".wav"))
+	):
 		target_url = f"{target_url}.mp3"
 
 	auth = _get_recording_credentials(log.telephony_medium)

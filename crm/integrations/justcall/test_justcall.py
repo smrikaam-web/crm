@@ -1,0 +1,270 @@
+# Copyright (c) 2026, Smrikaam and Contributors
+# See license.txt
+
+import hashlib
+import hmac
+import json
+from unittest.mock import MagicMock, patch
+from urllib.parse import quote
+
+import frappe
+from crm.integrations.api import is_call_integration_enabled, set_default_calling_medium
+from crm.integrations.justcall.api import (
+	check_justcall_configuration,
+	get_available_numbers,
+	initiate_call,
+	set_default_number,
+	sync_phone_numbers,
+	test_connection,
+	toggle_number_status,
+	webhook,
+)
+from crm.integrations.justcall.client import verify_webhook_signature
+from crm.tests import CRMTestCase as FrappeTestCase
+
+
+def _sign_webhook(secret: str, webhook_url: str, event_type: str, timestamp: str) -> str:
+	encoded_url = quote(webhook_url, safe="-_.!~*'()")
+	payload = f"{secret}|{encoded_url}|{event_type}|{timestamp}"
+	return hmac.new(secret.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+class TestJustCallIntegration(FrappeTestCase):
+	def setUp(self):
+		frappe.set_user("Administrator")
+		frappe.cache().delete_keys("justcall_webhook_*")
+		settings = frappe.get_single("CRM JustCall Settings")
+		settings.enabled = 1
+		settings.provider_name = "JustCall"
+		settings.api_key = "jc_test_key"
+		settings.api_secret = "jc_test_secret"
+		settings.default_outbound_number = ""
+		settings.webhook_url = "https://crm.example.com/api/method/crm.integrations.justcall.api.webhook"
+		settings.save(ignore_permissions=True)
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		frappe.local.request = None
+
+	def test_auth_headers_and_secret_never_exposed(self):
+		mock_resp = MagicMock(status_code=200)
+		mock_resp.json.return_value = {"data": [{"id": "101", "phone_number": "+14155550101"}]}
+
+		with patch("crm.integrations.justcall.client.requests.request", return_value=mock_resp) as req_mock:
+			res = test_connection()
+			self.assertTrue(res["ok"])
+			self.assertEqual(res["connection_status"], "Connected")
+			headers = req_mock.call_args.kwargs["headers"]
+			self.assertEqual(headers["Authorization"], "jc_test_key:jc_test_secret")
+
+		cfg = check_justcall_configuration()
+		self.assertTrue(cfg["has_api_key"])
+		self.assertTrue(cfg["has_api_secret"])
+		self.assertNotIn("api_secret", cfg)
+		self.assertNotIn("jc_test_secret", json.dumps(cfg))
+
+		# Invalid credentials return actionable error
+		bad_resp = MagicMock(status_code=401)
+		bad_resp.json.return_value = {"message": "Unauthorized"}
+		with patch("crm.integrations.justcall.client.requests.request", return_value=bad_resp):
+			res_bad = test_connection()
+			self.assertFalse(res_bad["ok"])
+			self.assertEqual(res_bad["error_code"], "INVALID_CREDENTIALS")
+
+	def test_phone_number_sync_and_capabilities_and_admin_controls(self):
+		mock_resp = MagicMock(status_code=200)
+		mock_resp.json.return_value = {
+			"data": [
+				{
+					"id": "jc_num_1",
+					"phone_number": "+14155550199",
+					"justcall_line_name": "US Sales Line",
+					"country_code": "US",
+					"type": "Local",
+					"capabilities": {"incoming": True, "outgoing": True},
+				},
+				{
+					"id": "jc_num_2",
+					"phone_number": "+14155550200",
+					"justcall_line_name": "Inbound Only",
+					"country_code": "US",
+					"type": "Toll-Free",
+					"capabilities": {"incoming": True, "outgoing": False},
+				},
+			],
+			"next_page_link": None,
+		}
+
+		with patch("crm.integrations.justcall.client.requests.request", return_value=mock_resp):
+			sync_res = sync_phone_numbers()
+			self.assertTrue(sync_res["ok"])
+			self.assertEqual(sync_res["synced_count"], 2)
+
+		avail = get_available_numbers()
+		self.assertTrue(avail["enabled"])
+		self.assertEqual(len(avail["numbers"]), 2)
+		self.assertEqual(avail["default_number"], "+14155550199")
+
+		# Disable second number and verify it is hidden from available numbers
+		toggle_number_status("jc_num_2", 0)
+		avail_after = get_available_numbers()
+		self.assertEqual(len(avail_after["numbers"]), 1)
+
+		# Switch default number
+		set_default_number("jc_num_1")
+		self.assertEqual(
+			frappe.db.get_single_value("CRM JustCall Settings", "default_outbound_number"),
+			"+14155550199",
+		)
+
+		# Non-admin user cannot sync or modify settings
+		frappe.set_user("Guest")
+		with self.assertRaises(frappe.PermissionError):
+			sync_phone_numbers()
+
+	def test_provider_selection_and_outgoing_call_initiation(self):
+		enabled = is_call_integration_enabled()
+		self.assertIn("twilio", enabled["integrations"])
+		self.assertIn("justcall", enabled["integrations"])
+		self.assertTrue(enabled["integrations"]["justcall"])
+
+		medium = set_default_calling_medium("JustCall")
+		self.assertEqual(medium, "JustCall")
+
+		# Create synced number
+		frappe.get_doc(
+			{
+				"doctype": "CRM JustCall Number",
+				"external_id": "jc_out_1",
+				"phone_number": "+14155550111",
+				"country": "US",
+				"number_type": "Local",
+				"is_active": 1,
+				"supports_incoming": 1,
+				"supports_outgoing": 1,
+			}
+		).insert(ignore_permissions=True)
+
+		mock_call_resp = MagicMock(status_code=200)
+		mock_call_resp.json.return_value = {"data": {"id": 998877, "call_sid": "JC_CALL_998877"}}
+
+		with patch("crm.integrations.justcall.client.requests.request", return_value=mock_call_resp):
+			res = initiate_call(to_number="+14155559999", from_number="+14155550111")
+			self.assertTrue(res["ok"])
+			self.assertEqual(res["provider"], "JustCall")
+			self.assertEqual(res["status"], "Initiated")
+
+		log = frappe.get_doc("CRM Call Log", "JC_CALL_998877")
+		self.assertEqual(log.telephony_medium, "JustCall")
+		self.assertEqual(log.type, "Outgoing")
+		self.assertEqual(getattr(log, "from"), "+14155550111")
+		self.assertEqual(log.to, "+14155559999")
+		self.assertEqual(log.business_number, "+14155550111")
+
+		# Failure does NOT fall back to Twilio
+		fail_resp = MagicMock(status_code=403)
+		fail_resp.json.return_value = {"message": "Trial limit reached"}
+		with patch("crm.integrations.justcall.client.requests.request", return_value=fail_resp):
+			res_fail = initiate_call(to_number="+14155559998", from_number="+14155550111")
+			self.assertFalse(res_fail["ok"])
+			self.assertEqual(res_fail["error_code"], "PLAN_OR_PERMISSION_DENIED")
+
+	def test_webhook_signature_verification_dedup_incoming_and_out_of_order(self):
+		webhook_url = "https://crm.example.com/api/method/crm.integrations.justcall.api.webhook"
+		ts = "1733300000"
+		event = "call.incoming"
+		sig = _sign_webhook("jc_test_secret", webhook_url, event, ts)
+		self.assertTrue(verify_webhook_signature("jc_test_secret", webhook_url, event, ts, sig))
+		self.assertFalse(verify_webhook_signature("jc_test_secret", webhook_url, event, ts, "bad_sig"))
+
+		# Reject unverified webhook
+		mock_req = MagicMock()
+		mock_req.is_json = True
+		mock_req.headers = {"x-justcall-signature": "invalid", "x-justcall-request-timestamp": ts}
+		mock_req.get_json.return_value = {
+			"request_id": "req_bad_1",
+			"webhook_url": webhook_url,
+			"type": "call.incoming",
+			"data": {"call_sid": "JC_INC_1"},
+		}
+		frappe.local.request = mock_req
+		bad_res = webhook()
+		self.assertEqual(bad_res["status"], "error")
+
+		# Create a Lead with matching phone to test CRM matching on incoming call
+		lead = frappe.get_doc(
+			{
+				"doctype": "CRM Lead",
+				"first_name": "Alex",
+				"last_name": "Morgan",
+				"mobile_no": "+14155553333",
+			}
+		).insert(ignore_permissions=True)
+
+		# Valid incoming call webhook
+		mock_req.headers = {"x-justcall-signature": sig, "x-justcall-request-timestamp": ts}
+		mock_req.get_json.return_value = {
+			"request_id": "req_inc_1",
+			"webhook_url": webhook_url,
+			"type": "call.incoming",
+			"data": {
+				"call_sid": "JC_INC_1",
+				"contact_number": "+14155553333",
+				"justcall_number": "+14155550111",
+				"direction": "Incoming",
+			},
+		}
+		inc_res = webhook()
+		self.assertEqual(inc_res["status"], "ok")
+		self.assertEqual(inc_res["call_status"], "Ringing")
+
+		log = frappe.get_doc("CRM Call Log", "JC_INC_1")
+		self.assertEqual(log.telephony_medium, "JustCall")
+		self.assertEqual(log.type, "Incoming")
+		self.assertEqual(log.reference_doctype, "CRM Lead")
+		self.assertEqual(log.reference_docname, lead.name)
+
+		# Duplicate request_id ignored
+		dup_res = webhook()
+		self.assertEqual(dup_res["status"], "duplicate_ignored")
+
+		# Completed webhook updates call log
+		sig_comp = _sign_webhook("jc_test_secret", webhook_url, "call.completed", ts)
+		mock_req.headers = {"x-justcall-signature": sig_comp, "x-justcall-request-timestamp": ts}
+		mock_req.get_json.return_value = {
+			"request_id": "req_comp_1",
+			"webhook_url": webhook_url,
+			"type": "call.completed",
+			"data": {
+				"call_sid": "JC_INC_1",
+				"contact_number": "+14155553333",
+				"justcall_number": "+14155550111",
+				"direction": "Incoming",
+				"duration": 95,
+				"recording": "https://recordings.justcall.io/rec1.mp3",
+				"call_info": {"direction": "Incoming", "type": "Answered", "disposition": "Completed"},
+			},
+		}
+		comp_res = webhook()
+		self.assertEqual(comp_res["call_status"], "Completed")
+		log.reload()
+		self.assertEqual(log.status, "Completed")
+		self.assertEqual(int(log.duration), 95)
+		self.assertEqual(log.recording_url, "https://recordings.justcall.io/rec1.mp3")
+
+		# Out-of-order stale Ringing event must NOT downgrade Completed status
+		sig_stale = _sign_webhook("jc_test_secret", webhook_url, "call.incoming", ts)
+		mock_req.headers = {"x-justcall-signature": sig_stale, "x-justcall-request-timestamp": ts}
+		mock_req.get_json.return_value = {
+			"request_id": "req_stale_1",
+			"webhook_url": webhook_url,
+			"type": "call.incoming",
+			"data": {
+				"call_sid": "JC_INC_1",
+				"contact_number": "+14155553333",
+				"justcall_number": "+14155550111",
+				"direction": "Incoming",
+			},
+		}
+		stale_res = webhook()
+		self.assertEqual(stale_res["call_status"], "Completed")

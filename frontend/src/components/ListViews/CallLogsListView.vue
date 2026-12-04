@@ -75,6 +75,25 @@
               <div>{{ item.timeAgo }}</div>
             </Tooltip>
           </div>
+          <div
+            v-else-if="column.key === 'telephony_medium'"
+            class="truncate text-base"
+          >
+            <Badge
+              variant="subtle"
+              :theme="
+                item === 'JustCall'
+                  ? 'blue'
+                  : item === 'Twilio'
+                    ? 'purple'
+                    : item === 'Exotel'
+                      ? 'amber'
+                      : 'gray'
+              "
+              size="md"
+              :label="item || __('Manual')"
+            />
+          </div>
           <div v-else-if="column.key === 'status'" class="truncate text-base">
             <Badge
               :variant="'subtle'"

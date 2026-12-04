@@ -50,6 +50,7 @@
               { label: __(''), value: '' },
               { label: __('Twilio'), value: 'Twilio' },
               { label: __('Exotel'), value: 'Exotel' },
+              { label: __('JustCall'), value: 'JustCall' },
             ]"
             :placeholder="__('Select Medium')"
           />
@@ -181,6 +182,33 @@
             isEnabled('twilio') ? __('Update Configuration') : __('Configure')
           "
           @click="emit('updateStep', 'twilio-settings')"
+        />
+      </div>
+
+      <div
+        v-if="isManager()"
+        class="h-px border-t mx-2 border-outline-elevation-2"
+      />
+
+      <div
+        v-if="isManager()"
+        class="flex items-center justify-between py-3 px-2"
+      >
+        <div class="flex flex-col gap-1">
+          <span class="text-base-medium text-ink-gray-8">
+            {{ __('JustCall') }}
+          </span>
+          <span class="text-p-sm text-ink-gray-6">
+            {{
+              __('Configure your JustCall telephony integration settings here')
+            }}
+          </span>
+        </div>
+        <Button
+          :label="
+            isEnabled('justcall') ? __('Update Configuration') : __('Configure')
+          "
+          @click="emit('updateStep', 'justcall-settings')"
         />
       </div>
 
