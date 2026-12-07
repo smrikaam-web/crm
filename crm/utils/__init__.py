@@ -114,6 +114,20 @@ def is_admin(user: str | None = None) -> bool:
 	return user == "Administrator"
 
 
+BOOKING_HUB_ROLE = "Booking Hub User"
+
+
+def is_booking_hub_only_user(user: str | None = None) -> bool:
+	"""Return True when the user has Booking Hub User without broader CRM roles."""
+	user = user or frappe.session.user
+	if not user or user in ("Administrator", "Guest"):
+		return False
+	roles = set(frappe.get_roles(user))
+	return BOOKING_HUB_ROLE in roles and not roles.intersection(
+		{"System Manager", "Sales Manager", "Sales User"}
+	)
+
+
 def is_sales_user(user: str | None = None) -> bool:
 	"""
 	Check whether `user` is an agent

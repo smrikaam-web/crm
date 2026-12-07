@@ -1,7 +1,10 @@
 import frappe
 
+from crm.utils import sales_user_only
+
 
 @frappe.whitelist()
+@sales_user_only
 def create_email_account(data: dict):
 	service = data.get("service")
 	service_config = email_service_config.get(service)

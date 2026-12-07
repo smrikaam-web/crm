@@ -63,13 +63,34 @@ export const navigationItems = [
   { label: 'Deals', icon: DealsIcon, route: 'Deals' },
 ]
 
-export function getNavigationItems({ mobile = false } = {}) {
+export const BOOKING_HUB_ONLY_ALLOWED_ROUTES = new Set([
+  'Booking Hub',
+  'BookingHubSource',
+  'BookingDetail',
+  'CandidateApplicationDetail',
+  'Notifications',
+  'Not Permitted',
+])
+
+export function getNavigationItems({
+  mobile = false,
+  bookingHubOnly = false,
+} = {}) {
   return navigationItems.filter(
-    (item) => router.hasRoute(item.route) && (!mobile || !item.desktopOnly),
+    (item) =>
+      router.hasRoute(item.route) &&
+      (!mobile || !item.desktopOnly) &&
+      (!bookingHubOnly || item.route === 'Booking Hub'),
   )
 }
 
-export function getNavigationSections({ mobile = false } = {}) {
+export function getNavigationSections({
+  mobile = false,
+  bookingHubOnly = false,
+} = {}) {
+  if (bookingHubOnly) {
+    return []
+  }
   return navigationSections.map((section) => ({
     ...section,
     items: section.items.filter(

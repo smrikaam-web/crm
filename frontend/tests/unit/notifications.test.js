@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   filterUnreadNotifications,
   filterReadNotifications,
+  filterNotificationsForUser,
   calculateUnreadCount,
   optimisticMarkAllAsRead,
   optimisticMarkAsRead,
@@ -61,5 +62,28 @@ describe('notificationHelpers', () => {
     expect(calculateUnreadCount(null)).toBe(0)
     expect(optimisticMarkAllAsRead(null)).toEqual([])
     expect(optimisticMarkAsRead(null, 'N1')).toEqual([])
+  })
+
+  it('filters notifications to Booking Hub only when bookingHubOnly is enabled', () => {
+    const mixed = [
+      { name: 'N1', route_name: 'BookingDetail', reference_doctype: 'booking' },
+      {
+        name: 'N2',
+        route_name: 'CandidateApplicationDetail',
+        reference_doctype: 'candidate_application',
+      },
+      { name: 'N3', route_name: 'Lead', reference_doctype: 'lead' },
+      { name: 'N4', route_name: 'Deal', reference_doctype: 'deal' },
+    ]
+
+    const bookingOnly = filterNotificationsForUser(mixed, {
+      bookingHubOnly: true,
+    })
+    expect(bookingOnly.map((n) => n.name)).toEqual(['N1', 'N2'])
+
+    const fullAccess = filterNotificationsForUser(mixed, {
+      bookingHubOnly: false,
+    })
+    expect(fullAccess.map((n) => n.name)).toEqual(['N1', 'N2', 'N3', 'N4'])
   })
 })

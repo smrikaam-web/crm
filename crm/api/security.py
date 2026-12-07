@@ -5,6 +5,8 @@ from typing import Any
 import frappe
 from frappe import _
 
+from crm.utils import is_booking_hub_only_user
+
 
 def is_admin_or_manager(user: str | None = None) -> bool:
 	"""Return True if user is Administrator or has System Manager / Sales Manager roles."""
@@ -177,6 +179,9 @@ def get_contact_permission_conditions(user: str | None = None) -> str:
 	if user == "Administrator" or is_admin_only(user):
 		return ""
 
+	if is_booking_hub_only_user(user):
+		return "1=0"
+
 	user_esc = frappe.db.escape(user)
 	user_like = frappe.db.escape(f"%{user}%")
 
@@ -203,6 +208,9 @@ def has_contact_permission(doc=None, ptype="read", user: str | None = None) -> b
 
 	if user == "Administrator" or is_admin_only(user):
 		return True
+
+	if is_booking_hub_only_user(user):
+		return False
 
 	if doc is None or ptype == "create":
 		return True
@@ -245,6 +253,9 @@ def get_organization_permission_conditions(user: str | None = None) -> str:
 
 	if user == "Administrator" or is_admin_only(user):
 		return ""
+
+	if is_booking_hub_only_user(user):
+		return "1=0"
 
 	user_esc = frappe.db.escape(user)
 	user_like = frappe.db.escape(f"%{user}%")
@@ -291,6 +302,9 @@ def has_organization_permission(doc=None, ptype="read", user: str | None = None)
 
 	if user == "Administrator" or is_admin_only(user):
 		return True
+
+	if is_booking_hub_only_user(user):
+		return False
 
 	if doc is None or ptype == "create":
 		return True

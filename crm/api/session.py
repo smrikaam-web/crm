@@ -1,13 +1,16 @@
 import frappe
 from frappe import _
 
+from crm.utils import BOOKING_HUB_ROLE, is_booking_hub_only_user
+
 CRM_ALLOWED_ROLES = ["System Manager", "Sales Manager", "Sales User"]
+CRM_ACCESS_ROLES = [*CRM_ALLOWED_ROLES, BOOKING_HUB_ROLE]
 
 
 def get_session_role_flags():
 	roles = set(frappe.get_roles())
 
-	if not roles.intersection(set(CRM_ALLOWED_ROLES)):
+	if not roles.intersection(set(CRM_ACCESS_ROLES)):
 		frappe.throw(_("You are not permitted to access CRM resources."), frappe.PermissionError)
 
 	return {
@@ -16,6 +19,7 @@ def get_session_role_flags():
 		"is_sales_user": "Sales User" in roles
 		and "Sales Manager" not in roles
 		and "System Manager" not in roles,
+		"is_booking_hub_only": is_booking_hub_only_user(),
 	}
 
 
@@ -68,9 +72,14 @@ def get_users(include_all: bool = False):
 	)
 	crm_user_names.add("Administrator")
 
+	session_user = frappe.session.user
+	query_user_names = set(crm_user_names)
+	if session_roles.get("is_booking_hub_only") and session_user:
+		query_user_names.add(session_user)
+
 	user_filters = {"enabled": 1}
 	if not include_all:
-		user_filters["name"] = ["in", list(crm_user_names)]
+		user_filters["name"] = ["in", list(query_user_names)]
 
 	users = frappe.qb.get_query(
 		"User",
@@ -91,7 +100,7 @@ def get_users(include_all: bool = False):
 	if include_all:
 		role_filters = {"parenttype": "User"}
 	else:
-		role_filters = {"parenttype": "User", "parent": ["in", list(crm_user_names)]}
+		role_filters = {"parenttype": "User", "parent": ["in", list(query_user_names)]}
 	role_rows = frappe.get_all("Has Role", filters=role_filters, fields=["parent", "role"])
 	roles_by_user = {}
 	for row in role_rows:
@@ -101,8 +110,9 @@ def get_users(include_all: bool = False):
 	# than serializing an IN list and gives identical results.
 	telephony_agents = set(frappe.get_all("CRM Telephony Agent", pluck="user"))
 
-	role_priority = ("System Manager", "Sales Manager", "Sales User", "Guest")
+	role_priority = ("System Manager", "Sales Manager", "Sales User", BOOKING_HUB_ROLE, "Guest")
 	crm_users = []
+	visible_users = []
 
 	for user in users:
 		if session_user == user.name:
@@ -128,10 +138,14 @@ def get_users(include_all: bool = False):
 
 		if user.role in CRM_ALLOWED_ROLES:
 			crm_users.append(user)
+			visible_users.append(user)
+		elif user.name == session_user and user.role == BOOKING_HUB_ROLE:
+			visible_users.append(user)
 
 	if not include_all:
-		# Fast path — both positions are the CRM users.
-		return crm_users, crm_users
+		# Fast path — include the current Booking Hub User in allUsers so the
+		# frontend can identify their role without adding them to crm_users.
+		return visible_users, crm_users
 
 	return users, crm_users
 
@@ -161,7 +175,9 @@ def get_user_info(users: str | list):
 
 @frappe.whitelist()
 def get_organizations():
-	get_session_role_flags()
+	session_roles = get_session_role_flags()
+	if session_roles.get("is_booking_hub_only"):
+		frappe.throw(_("You are not permitted to access CRM organizations."), frappe.PermissionError)
 
 	organizations = frappe.qb.get_query(
 		"CRM Organization",

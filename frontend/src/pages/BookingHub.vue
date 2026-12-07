@@ -39,6 +39,7 @@
       <div class="flex items-center gap-2.5">
         <!-- Add Source Button -->
         <button
+          v-if="canManageSources"
           type="button"
           class="flex items-center gap-1.5 rounded-xl bg-gray-900 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-black"
           @click="showAddSourceModal = true"
@@ -49,6 +50,7 @@
 
         <!-- Manage Sources Button -->
         <router-link
+          v-if="canManageSources"
           to="/booking-hub/manage-sources"
           class="flex items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-3.5 py-2 text-xs font-semibold text-gray-700 shadow-sm transition hover:bg-gray-50 dark:border-surface-gray-7 dark:bg-surface-gray-8 dark:text-ink-white dark:hover:bg-surface-gray-7"
         >
@@ -661,8 +663,11 @@ import { useRouter } from 'vue-router'
 import { call } from 'frappe-ui'
 import AddSourceModal from '@/components/Modals/AddSourceModal.vue'
 import BookingDetailModal from '@/components/Modals/BookingDetailModal.vue'
+import { usersStore } from '@/stores/users'
 
 const router = useRouter()
+const { isManager } = usersStore()
+const canManageSources = computed(() => isManager())
 
 const loading = ref(false)
 const showAddSourceModal = ref(false)

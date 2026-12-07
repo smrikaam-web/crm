@@ -3,6 +3,8 @@ import { call } from 'frappe-ui'
 import { usersStore } from '@/stores/users'
 import { sessionStore } from '@/stores/session'
 import { viewsStore } from '@/stores/views'
+import { BOOKING_HUB_ONLY_ALLOWED_ROUTES } from '@/utils/navigation'
+import { guardFlowLauncherOnRouteChange } from '@/utils/flowLauncherGuard'
 
 let setupChecked = false
 export const SETUP_DONE_KEY = 'crm_setup_completed'
@@ -215,7 +217,8 @@ router.beforeEach(async (to, from, next) => {
   router.previousRoute = from
 
   const { isLoggedIn, user } = sessionStore()
-  const { users, isCrmUser, isAdmin } = usersStore()
+  const { users, isCrmUser, isAdmin, isManager, isBookingHubOnly } =
+    usersStore()
 
   if (isLoggedIn && !users.fetched) {
     try {
@@ -228,7 +231,9 @@ router.beforeEach(async (to, from, next) => {
     }
   }
 
-  if (isLoggedIn && isCrmUser()) {
+  const bookingHubOnly = isLoggedIn && isBookingHubOnly()
+
+  if (isLoggedIn && isCrmUser() && !bookingHubOnly) {
     const isAdminUser = isAdmin() || user === 'Administrator'
     const redirect = await getSetupRedirect(to, isAdminUser)
     if (redirect) return next(redirect)
@@ -237,7 +242,16 @@ router.beforeEach(async (to, from, next) => {
   if (isLoggedIn && to.name !== 'Not Permitted' && !isCrmUser()) {
     next({ name: 'Not Permitted' })
   } else if (to.name === 'Not Permitted' && isLoggedIn && isCrmUser()) {
-    next({ name: 'Home' })
+    next({ name: bookingHubOnly ? 'Booking Hub' : 'Home' })
+  } else if (bookingHubOnly && !BOOKING_HUB_ONLY_ALLOWED_ROUTES.has(to.name)) {
+    next({ name: 'Booking Hub' })
+  } else if (
+    to.name === 'BookingHubManageSources' &&
+    isLoggedIn &&
+    !isManager() &&
+    user !== 'Administrator'
+  ) {
+    next({ name: 'Booking Hub' })
   } else if (to.name === 'Home' && isLoggedIn) {
     const { views, getDefaultView } = viewsStore()
     await views.promise
@@ -355,6 +369,10 @@ router.beforeEach(async (to, from, next) => {
   } else {
     next()
   }
+})
+
+router.afterEach(() => {
+  guardFlowLauncherOnRouteChange()
 })
 
 export default router

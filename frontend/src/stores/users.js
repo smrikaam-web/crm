@@ -147,6 +147,23 @@ export const usersStore = defineStore('crm-users', () => {
     return getUser(email).role === 'Sales User'
   }
 
+  function isBookingHubUser(email) {
+    const user = getUser(email)
+    return (
+      user.role === 'Booking Hub User' ||
+      Boolean(user.roles?.includes('Booking Hub User'))
+    )
+  }
+
+  function isBookingHubOnly(email) {
+    return (
+      isBookingHubUser(email) &&
+      !isAdmin(email) &&
+      !isManager(email) &&
+      !isSalesUser(email)
+    )
+  }
+
   function isTelephonyAgent(email) {
     return getUser(email).is_telephony_agent
   }
@@ -161,7 +178,10 @@ export const usersStore = defineStore('crm-users', () => {
 
   const isCrmUser = (user) => {
     user = user || session.user
-    return users.data.crmUsers?.find((u) => u.name === user)
+    return (
+      users.data.crmUsers?.find((u) => u.name === user) ||
+      isBookingHubUser(user)
+    )
   }
 
   return {
@@ -173,6 +193,8 @@ export const usersStore = defineStore('crm-users', () => {
     isAdmin,
     isManager,
     isSalesUser,
+    isBookingHubUser,
+    isBookingHubOnly,
     isTelephonyAgent,
     getUserRole,
     isWebsiteUser,

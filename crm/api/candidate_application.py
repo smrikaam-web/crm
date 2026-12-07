@@ -447,7 +447,7 @@ def send_candidate_application_notification(app_doc):
 
 		recipients = frappe.get_all(
 			"Has Role",
-			filters={"role": ["in", ["Sales Manager", "System Manager"]], "parenttype": "User"},
+			filters={"role": ["in", ["Sales Manager", "System Manager", "Booking Hub User"]], "parenttype": "User"},
 			fields=["parent as user"],
 			distinct=True,
 		)

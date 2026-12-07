@@ -1,7 +1,10 @@
 import frappe
 
+from crm.utils import sales_user_only
+
 
 @frappe.whitelist()
+@sales_user_only
 def get_assignment_rules_list():
 	assignment_rules = []
 	for docname in frappe.get_all(
@@ -24,6 +27,7 @@ def get_assignment_rules_list():
 
 
 @frappe.whitelist()
+@sales_user_only
 def duplicate_assignment_rule(docname: str, new_name: str):
 	doc = frappe.get_doc("Assignment Rule", docname)
 	doc.name = new_name

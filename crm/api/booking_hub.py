@@ -431,12 +431,20 @@ def create_booking(**kwargs):
 # ==============================================================================
 
 
+def _require_booking_hub_permission(doctype: str = "Website Booking", ptype: str = "read", doc: str | None = None):
+	if not frappe.session.user or frappe.session.user == "Guest":
+		frappe.throw(_("Authentication required."), frappe.PermissionError)
+	if not frappe.has_permission(doctype, ptype=ptype, doc=doc):
+		frappe.throw(_("Not permitted to access Booking Hub."), frappe.PermissionError)
+
+
 @frappe.whitelist()
 def get_booking_hub_summary():
 	"""
 	Returns real-time dashboard counts and registered website sources for Booking Hub
 	(main website Book a Call appointments only; excludes Talent Shortlist Enquiries and Workforce source).
 	"""
+	_require_booking_hub_permission("Website Booking", "read")
 	book_a_call_filter = {"submission_type": "Book a Call"}
 
 	total_bookings = frappe.db.count("Website Booking", book_a_call_filter)
@@ -533,6 +541,7 @@ def get_talent_enquiries_summary():
 	Returns real-time dashboard counts and sources for Talent Enquiries
 	(Website Booking records with submission_type = 'Talent Shortlist Enquiry').
 	"""
+	_require_booking_hub_permission("Website Booking", "read")
 	enquiry_filter = {"submission_type": "Talent Shortlist Enquiry"}
 
 	total_enquiries = frappe.db.count("Website Booking", enquiry_filter)
@@ -594,6 +603,7 @@ def get_talent_enquiries(
 	"""
 	Server-side paginated list of Talent Shortlist Enquiries.
 	"""
+	_require_booking_hub_permission("Website Booking", "read")
 	return get_bookings(
 		source_id=source_id,
 		booking_status=booking_status,
@@ -621,6 +631,7 @@ def get_bookings(
 	Server-side paginated list of bookings with filtering and search.
 	Defaults to 'Book a Call' so Booking Hub remains isolated from Talent Shortlist Enquiries.
 	"""
+	_require_booking_hub_permission("Website Booking", "read")
 	start = int(start or 0)
 	page_length = min(int(page_length or 20), 100)
 
@@ -725,6 +736,7 @@ def get_booking_detail(booking_id: str | None = None, booking_reference: str | N
 	"""
 	Retrieves detailed booking information including source and full activity log.
 	"""
+	_require_booking_hub_permission("Website Booking", "read")
 	booking_id = booking_id or booking_reference
 	if not booking_id:
 		frappe.throw(_("Booking ID is required"), frappe.ValidationError)
@@ -782,6 +794,7 @@ def update_booking_status(
 	Updates booking status (New, Upcoming, Confirmed, Completed, Cancelled).
 	"""
 	booking_id = booking_id or booking_reference
+	_require_booking_hub_permission("Website Booking", "write", booking_id)
 	allowed_statuses = ["New", "Upcoming", "Confirmed", "Completed", "Cancelled", "Rescheduled"]
 	if status not in allowed_statuses:
 		frappe.throw(_("Invalid booking status: {0}").format(status))
@@ -824,6 +837,7 @@ def reschedule_booking(
 	Reschedules an appointment to a new date and time.
 	"""
 	booking_id = booking_id or booking_reference
+	_require_booking_hub_permission("Website Booking", "write", booking_id)
 	appointment_date = appointment_date or new_date
 	appointment_time = appointment_time or new_time
 	note = note or reason
@@ -866,6 +880,7 @@ def assign_booking(
 	Assigns booking to a CRM user and logs the action.
 	"""
 	booking_id = booking_id or booking_reference
+	_require_booking_hub_permission("Website Booking", "write", booking_id)
 	booking = frappe.get_doc("Website Booking", booking_id)
 	old_assigned = booking.assigned_to
 	booking.assigned_to = assigned_to
@@ -908,6 +923,7 @@ def add_booking_note(
 	Appends an internal note to the booking.
 	"""
 	booking_id = booking_id or booking_reference
+	_require_booking_hub_permission("Website Booking", "write", booking_id)
 	if not note or not note.strip():
 		frappe.throw(_("Note content cannot be empty."))
 
@@ -1119,6 +1135,10 @@ def test_connection(source_id: str):
 	"""
 	Performs a health and validation check on the source.
 	"""
+	roles = frappe.get_roles(frappe.session.user)
+	if "System Manager" not in roles and "Sales Manager" not in roles:
+		frappe.throw(_("Not authorized to test source connection."), frappe.PermissionError)
+
 	if not frappe.db.exists("Website Booking Source", source_id):
 		frappe.throw(_("Source not found."))
 
@@ -1544,10 +1564,10 @@ def send_booking_notification(booking_doc, source_doc):
 	# Send email notification to smrikaam@gmail.com and sam.walker@smrikaam.com
 	send_booking_email_notification(booking_doc, source_doc)
 
-	# Target recipients: Sales Managers & System Managers
+	# Target recipients: Sales Managers, System Managers, and Booking Hub Users
 	recipients = frappe.get_all(
 		"Has Role",
-		filters={"role": ["in", ["Sales Manager", "System Manager"]], "parenttype": "User"},
+		filters={"role": ["in", ["Sales Manager", "System Manager", "Booking Hub User"]], "parenttype": "User"},
 		fields=["parent as user"],
 		distinct=True,
 	)

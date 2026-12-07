@@ -1,9 +1,11 @@
 import { defineStore } from 'pinia'
 import { createResource, toast } from 'frappe-ui'
 import { computed, ref } from 'vue'
+import { usersStore } from '@/stores/users'
 import {
   filterUnreadNotifications,
   filterReadNotifications,
+  filterNotificationsForUser,
   calculateUnreadCount,
 } from '@/utils/notificationHelpers.js'
 
@@ -15,16 +17,27 @@ export const notifications = createResource({
   auto: true,
 })
 
+function visibleNotifications() {
+  const { isBookingHubOnly } = usersStore()
+  return filterNotificationsForUser(notifications.data || [], {
+    bookingHubOnly: isBookingHubOnly(),
+  })
+}
+
 export const unreadNotifications = computed(() => {
-  return filterUnreadNotifications(notifications.data || [])
+  return filterUnreadNotifications(visibleNotifications())
 })
 
 export const readNotifications = computed(() => {
-  return filterReadNotifications(notifications.data || [])
+  return filterReadNotifications(visibleNotifications())
+})
+
+export const allNotifications = computed(() => {
+  return visibleNotifications()
 })
 
 export const unreadNotificationsCount = computed(() => {
-  return calculateUnreadCount(notifications.data || [])
+  return calculateUnreadCount(visibleNotifications())
 })
 
 export const isMarkingAllAsRead = ref(false)
@@ -114,6 +127,7 @@ export const notificationsStore = defineStore('crm-notifications', () => {
   }
 
   return {
+    allNotifications,
     unreadNotifications,
     readNotifications,
     unreadNotificationsCount,
@@ -127,4 +141,3 @@ export const notificationsStore = defineStore('crm-notifications', () => {
     close,
   }
 })
-

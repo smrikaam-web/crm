@@ -152,6 +152,7 @@ import UserAvatar from '@/components/UserAvatar.vue'
 import {
   visible,
   notifications,
+  allNotifications,
   unreadNotifications,
   isMarkingAllAsRead,
   notificationsStore,
@@ -197,7 +198,7 @@ const displayedNotifications = computed(() => {
   if (activeTab.value === 'unread') {
     return unreadNotifications.value
   }
-  return notifications.data || []
+  return allNotifications.value
 })
 
 onClickOutside(

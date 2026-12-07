@@ -1,9 +1,13 @@
 import frappe
 from pypika import Criterion
 
+from crm.utils import is_booking_hub_only_user
+
 
 @frappe.whitelist()
 def get_views(doctype: str):
+	if is_booking_hub_only_user():
+		return []
 	View = frappe.qb.DocType("CRM View Settings")
 	query = (
 		frappe.qb.from_(View)

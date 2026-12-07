@@ -65,9 +65,10 @@ defineProps({
 
 const { settings, brand } = getSettings()
 const { logout } = sessionStore()
-const { getUser } = usersStore()
+const { getUser, isBookingHubOnly } = usersStore()
 
 const user = computed(() => getUser() || {})
+const bookingHubOnly = computed(() => isBookingHubOnly())
 
 const apps = createResource({
   url: 'frappe.apps.get_apps',
@@ -134,20 +135,22 @@ function getStandardItem(item) {
         icon: markRaw(AppsIcon),
         label: __(item.label),
         submenu: appMenuItems(),
+        condition: () => !bookingHubOnly.value,
       }
     case 'settings':
       return {
         icon: item.icon,
         label: __(item.label),
         onClick: () => (showSettings.value = true),
-        condition: () => !isMobileView.value,
+        condition: () => !isMobileView.value && !bookingHubOnly.value,
       }
     case 'login_to_fc':
       return {
         icon: h(FrappeCloudIcon),
         label: __(item.label),
         onClick: () => confirmLoginToFrappeCloud(),
-        condition: () => !isMobileView.value && window.is_fc_site,
+        condition: () =>
+          !isMobileView.value && !bookingHubOnly.value && window.is_fc_site,
       }
     case 'about':
       return {

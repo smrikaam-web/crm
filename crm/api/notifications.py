@@ -1,6 +1,10 @@
 import frappe
 from frappe.query_builder import Order
 
+from crm.utils import is_booking_hub_only_user
+
+BOOKING_HUB_NOTIFICATION_DOCTYPES = ("Website Booking", "Candidate Application")
+
 
 @frappe.whitelist()
 def get_notifications():
@@ -15,6 +19,8 @@ def get_notifications():
 		.where(Notification.to_user == user)
 		.orderby("creation", order=Order.desc)
 	)
+	if is_booking_hub_only_user(user):
+		query = query.where(Notification.reference_doctype.isin(BOOKING_HUB_NOTIFICATION_DOCTYPES))
 	notifications = query.run(as_dict=True)
 
 	booking_names = [
@@ -87,35 +93,33 @@ def mark_as_read(doc: str | None = None, notification_name: str | None = None):
 		frappe.throw(frappe._("Not permitted"), frappe.PermissionError)
 
 	Notification = frappe.qb.DocType("CRM Notification")
+	booking_hub_only = is_booking_hub_only_user(user)
 
 	if notification_name:
-		(
-			frappe.qb.update(Notification)
-			.set(Notification.read, 1)
-			.where((Notification.name == notification_name) & (Notification.to_user == user))
-		).run()
+		where_cond = (Notification.name == notification_name) & (Notification.to_user == user)
+		if booking_hub_only:
+			where_cond = where_cond & Notification.reference_doctype.isin(BOOKING_HUB_NOTIFICATION_DOCTYPES)
+		(frappe.qb.update(Notification).set(Notification.read, 1).where(where_cond)).run()
 		frappe.publish_realtime("crm_notification", user=user)
 		return {"success": True}
 
 	if doc:
-		(
-			frappe.qb.update(Notification)
-			.set(Notification.read, 1)
-			.where(
-				(Notification.to_user == user)
-				& (Notification.read == 0)
-				& ((Notification.comment == doc) | (Notification.notification_type_doc == doc))
-			)
-		).run()
+		where_cond = (
+			(Notification.to_user == user)
+			& (Notification.read == 0)
+			& ((Notification.comment == doc) | (Notification.notification_type_doc == doc))
+		)
+		if booking_hub_only:
+			where_cond = where_cond & Notification.reference_doctype.isin(BOOKING_HUB_NOTIFICATION_DOCTYPES)
+		(frappe.qb.update(Notification).set(Notification.read, 1).where(where_cond)).run()
 		frappe.publish_realtime("crm_notification", user=user)
 		return {"success": True}
 
 	# Mark all unread notifications for current user as read
-	(
-		frappe.qb.update(Notification)
-		.set(Notification.read, 1)
-		.where((Notification.to_user == user) & (Notification.read == 0))
-	).run()
+	where_cond = (Notification.to_user == user) & (Notification.read == 0)
+	if booking_hub_only:
+		where_cond = where_cond & Notification.reference_doctype.isin(BOOKING_HUB_NOTIFICATION_DOCTYPES)
+	(frappe.qb.update(Notification).set(Notification.read, 1).where(where_cond)).run()
 	frappe.publish_realtime("crm_notification", user=user)
 	return {"success": True}
 
@@ -130,7 +134,10 @@ def get_unread_count():
 	user = frappe.session.user
 	if not user or user == "Guest":
 		return 0
-	return frappe.db.count("CRM Notification", {"to_user": user, "read": 0})
+	filters = {"to_user": user, "read": 0}
+	if is_booking_hub_only_user(user):
+		filters["reference_doctype"] = ["in", list(BOOKING_HUB_NOTIFICATION_DOCTYPES)]
+	return frappe.db.count("CRM Notification", filters)
 
 
 def get_hash(notification):

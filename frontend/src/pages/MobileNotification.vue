@@ -34,10 +34,7 @@
           @click="activeTab = 'unread'"
         >
           {{ __('Unread') }}
-          <span
-            v-if="unreadCountNumber"
-            class="ml-1 text-xs text-ink-gray-5"
-          >
+          <span v-if="unreadCountNumber" class="ml-1 text-xs text-ink-gray-5">
             ({{ unreadCountNumber }})
           </span>
         </button>
@@ -95,13 +92,24 @@
         </div>
       </RouterLink>
     </div>
-    <div v-else class="flex flex-1 flex-col items-center justify-center gap-2 py-16">
+    <div
+      v-else
+      class="flex flex-1 flex-col items-center justify-center gap-2 py-16"
+    >
       <NotificationsIcon class="h-16 w-16 text-ink-gray-3" />
       <div class="text-lg-medium text-ink-gray-8">
-        {{ activeTab === 'unread' ? __('No new notifications') : __('No notifications') }}
+        {{
+          activeTab === 'unread'
+            ? __('No new notifications')
+            : __('No notifications')
+        }}
       </div>
       <div class="text-p-base text-ink-gray-6">
-        {{ activeTab === 'unread' ? __("You're all caught up!") : __('You have no notifications yet') }}
+        {{
+          activeTab === 'unread'
+            ? __("You're all caught up!")
+            : __('You have no notifications yet')
+        }}
       </div>
     </div>
   </div>
@@ -114,6 +122,7 @@ import NotificationsIcon from '@/components/Icons/NotificationsIcon.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
 import {
   notifications,
+  allNotifications,
   unreadNotifications,
   isMarkingAllAsRead,
   notificationsStore,
@@ -135,7 +144,7 @@ const displayedNotifications = computed(() => {
   if (activeTab.value === 'unread') {
     return unreadNotifications.value
   }
-  return notifications.data || []
+  return allNotifications.value
 })
 
 function onNotificationClick(n) {

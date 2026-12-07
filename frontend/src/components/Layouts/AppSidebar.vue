@@ -22,7 +22,11 @@
              active row's shadow. Widen the scroll box to the sidebar edges and
              pad the content back in so the shadow has room. -->
         <div class="-mx-2 mt-2 flex flex-1 flex-col gap-1 overflow-y-auto px-2">
-          <SidebarItem :label="__('Search')" @click="onSearchClick">
+          <SidebarItem
+            v-if="!bookingHubOnly"
+            :label="__('Search')"
+            @click="onSearchClick"
+          >
             <template #prefix>
               <LucideSearch class="size-4 text-ink-gray-7" />
             </template>
@@ -35,7 +39,7 @@
           </SidebarItem>
 
           <SidebarItem
-            v-if="!mobile"
+            v-if="!mobile && !bookingHubOnly"
             :label="__('Dashboard')"
             :route="{ name: 'Dashboard' }"
             :active="activeItem === 'Dashboard'"
@@ -86,9 +90,29 @@
             />
           </SidebarItem>
 
+          <SidebarItem
+            v-if="bookingHubOnly"
+            :label="__('Booking Hub')"
+            :route="{ name: 'Booking Hub' }"
+            :active="activeItem === 'Booking Hub'"
+            @click="selectItem($event, 'Booking Hub')"
+          >
+            <template #prefix>
+              <Icon :icon="CalendarIcon" class="size-4 text-ink-gray-7" />
+            </template>
+            <Tooltip
+              :text="__('Booking Hub')"
+              side="right"
+              :hoverDelay="1500"
+              :disabled="isCollapsed"
+            >
+              <span class="truncate text-sm">{{ __('Booking Hub') }}</span>
+            </Tooltip>
+          </SidebarItem>
+
           <!-- Grouped Collapsible Sections: Data, Outreach, Sales Pipeline -->
           <div
-            v-for="section in groupedSections"
+            v-for="section in visibleGroupedSections"
             :key="section.name"
             class="flex flex-col"
           >
@@ -219,58 +243,60 @@
           </div>
 
           <!-- Custom / Public / Pinned Views -->
-          <CollapsibleSection
-            v-for="section in customViews"
-            :key="section.name"
-            :label="section.name"
-            :hideLabel="section.hideLabel"
-            :opened="section.opened"
-          >
-            <template #header="{ opened, hide, toggle }">
-              <SidebarLabel
-                v-if="!hide"
-                divider
-                class="mb-1 mt-4 select-none"
-                :class="!isCollapsed && 'cursor-pointer'"
-                @click="toggle()"
-              >
-                <span class="flex items-center gap-1.5">
-                  <span
-                    class="lucide-chevron-down -ml-0.5 size-4 shrink-0 text-ink-gray-9 transition-transform duration-300 ease-in-out"
-                    :class="{ 'rotate-180': opened }"
-                    aria-hidden="true"
-                  />
-                  <span class="truncate">{{ __(section.name) }}</span>
-                </span>
-              </SidebarLabel>
-            </template>
-            <nav class="flex flex-col gap-1">
-              <SidebarItem
-                v-for="link in section.views"
-                :key="link.key"
-                :route="link.to"
-                :label="__(link.label)"
-                :active="activeItem === link.key"
-                @click="selectItem($event, link.key)"
-              >
-                <template #prefix>
-                  <Icon :icon="link.icon" class="size-4 text-ink-gray-7" />
-                </template>
-                <Tooltip
-                  :text="__(link.label)"
-                  side="right"
-                  :hoverDelay="1500"
-                  :disabled="isCollapsed"
+          <template v-if="!bookingHubOnly">
+            <CollapsibleSection
+              v-for="section in customViews"
+              :key="section.name"
+              :label="section.name"
+              :hideLabel="section.hideLabel"
+              :opened="section.opened"
+            >
+              <template #header="{ opened, hide, toggle }">
+                <SidebarLabel
+                  v-if="!hide"
+                  divider
+                  class="mb-1 mt-4 select-none"
+                  :class="!isCollapsed && 'cursor-pointer'"
+                  @click="toggle()"
                 >
-                  <span class="truncate text-sm">{{ __(link.label) }}</span>
-                </Tooltip>
-              </SidebarItem>
-            </nav>
-          </CollapsibleSection>
+                  <span class="flex items-center gap-1.5">
+                    <span
+                      class="lucide-chevron-down -ml-0.5 size-4 shrink-0 text-ink-gray-9 transition-transform duration-300 ease-in-out"
+                      :class="{ 'rotate-180': opened }"
+                      aria-hidden="true"
+                    />
+                    <span class="truncate">{{ __(section.name) }}</span>
+                  </span>
+                </SidebarLabel>
+              </template>
+              <nav class="flex flex-col gap-1">
+                <SidebarItem
+                  v-for="link in section.views"
+                  :key="link.key"
+                  :route="link.to"
+                  :label="__(link.label)"
+                  :active="activeItem === link.key"
+                  @click="selectItem($event, link.key)"
+                >
+                  <template #prefix>
+                    <Icon :icon="link.icon" class="size-4 text-ink-gray-7" />
+                  </template>
+                  <Tooltip
+                    :text="__(link.label)"
+                    side="right"
+                    :hoverDelay="1500"
+                    :disabled="isCollapsed"
+                  >
+                    <span class="truncate text-sm">{{ __(link.label) }}</span>
+                  </Tooltip>
+                </SidebarItem>
+              </nav>
+            </CollapsibleSection>
+          </template>
         </div>
 
         <div v-if="!mobile" class="mt-auto flex flex-col gap-1 pt-2">
-          <div class="mb-1 flex flex-col gap-2">
+          <div v-if="!bookingHubOnly" class="mb-1 flex flex-col gap-2">
             <SignupBanner
               v-if="isDemoSite"
               :isSidebarCollapsed="isCollapsed"
@@ -297,7 +323,7 @@
             </template>
           </SidebarItem>
           <SidebarItem
-            v-if="isOnboardingStepsCompleted"
+            v-if="isOnboardingStepsCompleted && !bookingHubOnly"
             :label="__('Help')"
             @click="toggleHelpModal"
           >
@@ -323,7 +349,7 @@
   </div>
 
   <template v-if="!mobile">
-    <Settings />
+    <Settings v-if="!bookingHubOnly" />
     <HelpModal
       v-if="showHelpModal"
       v-model="showHelpModal"
@@ -413,6 +439,8 @@ const route = useRoute()
 
 const { getPinnedViews, getPublicViews } = viewsStore()
 const { toggle: toggleNotificationPanel } = notificationsStore()
+const { isBookingHubOnly } = usersStore()
+const bookingHubOnly = computed(() => isBookingHubOnly())
 const { capture } = useTelemetry()
 const { clearDemoData, isDemoDataCreated } = useDemoData()
 const { send } = useBroadcast()
@@ -549,6 +577,10 @@ const groupedSections = computed(() => [
     ],
   },
 ])
+
+const visibleGroupedSections = computed(() =>
+  bookingHubOnly.value ? [] : groupedSections.value,
+)
 
 const customViews = computed(() => {
   let _views = []

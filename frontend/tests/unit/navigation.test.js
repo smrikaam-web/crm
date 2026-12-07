@@ -35,12 +35,22 @@ describe('navigationItems', () => {
       'Daily Allocation',
     ])
 
-    const outreachSection = navigationSections.find((s) => s.name === 'Outreach')
+    const outreachSection = navigationSections.find(
+      (s) => s.name === 'Outreach',
+    )
     expect(outreachSection.items.map((i) => i.label)).toEqual(['My Task'])
 
     const salesSection = navigationSections.find(
       (s) => s.name === 'Sales Pipeline',
     )
     expect(salesSection.items.map((i) => i.label)).toEqual(['Leads', 'Deals'])
+  })
+
+  it('restricts navigation items and sections for Booking Hub only users', () => {
+    const items = getNavigationItems({ bookingHubOnly: true })
+    expect(items.map((i) => i.route)).toEqual(['Booking Hub'])
+
+    const sections = getNavigationSections({ bookingHubOnly: true })
+    expect(sections).toEqual([])
   })
 })

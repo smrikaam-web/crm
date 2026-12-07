@@ -7,6 +7,8 @@ from typing import Any
 import frappe
 from frappe import _
 
+from crm.utils import sales_user_only
+
 
 CRM_ADMIN_ROLES = {"System Manager", "Sales Manager", "Sales Master Manager"}
 
@@ -271,6 +273,7 @@ def is_admin_user(user: str | None = None) -> bool:
 
 
 @frappe.whitelist()
+@sales_user_only
 def get_daily_allocation_summary(date: str | None = None) -> dict[str, Any]:
 	"""Return daily allocation summary counts for a given date.
 	
@@ -424,6 +427,7 @@ def get_daily_allocation_summary(date: str | None = None) -> dict[str, Any]:
 
 
 @frappe.whitelist()
+@sales_user_only
 def get_allocated_tasks(
 	date: str | None = None,
 	user: str | None = None,
@@ -882,6 +886,7 @@ def sync_contact_assignment_to_user(contact_name: str, new_user: str) -> None:
 
 
 @frappe.whitelist()
+@sales_user_only
 def allocate_prospects(
 	assigned_to: str,
 	contacts: Any,
@@ -975,6 +980,7 @@ def allocate_prospects(
 
 
 @frappe.whitelist()
+@sales_user_only
 def update_task_status(
 	task_name: str | int,
 	status: str,
@@ -1020,6 +1026,7 @@ def update_task_status(
 
 
 @frappe.whitelist()
+@sales_user_only
 def reassign_task(
 	task_name: str | int,
 	new_user: str,
@@ -1062,6 +1069,7 @@ def reassign_task(
 
 
 @frappe.whitelist()
+@sales_user_only
 def delete_allocation(task_name: str | int) -> dict[str, Any]:
 	"""Delete an allocation record (Admin only)."""
 	if not is_admin_user():
@@ -1090,6 +1098,7 @@ def delete_allocation(task_name: str | int) -> dict[str, Any]:
 
 
 @frappe.whitelist()
+@sales_user_only
 def get_available_contacts(
 	search: str | None = None,
 	allocation_date: str | None = None,
@@ -1161,6 +1170,7 @@ def get_available_contacts(
 
 
 @frappe.whitelist()
+@sales_user_only
 def get_assignable_users() -> list[dict[str, Any]]:
 	"""Return active CRM users eligible to receive daily task allocations."""
 	# Fetch all users with CRM roles
@@ -1336,6 +1346,7 @@ PROSPECT_LEAD_STATUSES = ["New", "Contacted", "Nurture", "Qualified", "Converted
 
 
 @frappe.whitelist()
+@sales_user_only
 def change_prospect_status(
 	doctype: str,
 	names: Any,
@@ -1417,6 +1428,7 @@ def change_prospect_status(
 
 
 @frappe.whitelist()
+@sales_user_only
 def bulk_convert_to_deal(
 	doctype: str,
 	names: Any,
@@ -1492,6 +1504,7 @@ def bulk_convert_to_deal(
 
 
 @frappe.whitelist()
+@sales_user_only
 def bulk_reassign_tasks(
 	tasks: Any,
 	new_user: str,
@@ -1537,6 +1550,7 @@ def bulk_reassign_tasks(
 
 
 @frappe.whitelist()
+@sales_user_only
 def bulk_clear_task_assignments(tasks: Any) -> dict[str, Any]:
 	"""Clear task allocations for selected tasks (Admin only)."""
 	if not is_admin_user():
@@ -1572,6 +1586,7 @@ def bulk_clear_task_assignments(tasks: Any) -> dict[str, Any]:
 
 
 @frappe.whitelist()
+@sales_user_only
 def bulk_delete_tasks(tasks: Any) -> dict[str, Any]:
 	"""Delete selected task allocations (Admin only)."""
 	from crm.api.security import is_admin_only
@@ -1608,6 +1623,7 @@ def bulk_delete_tasks(tasks: Any) -> dict[str, Any]:
 
 
 @frappe.whitelist()
+@sales_user_only
 def get_task_for_contact(contact: str, task_name: str | None = None) -> dict[str, Any] | None:
 	"""Fetch active task details for a given contact and current session user."""
 	current_user = frappe.session.user
@@ -1714,6 +1730,7 @@ def get_task_for_contact(contact: str, task_name: str | None = None) -> dict[str
 
 
 @frappe.whitelist()
+@sales_user_only
 def get_email_templates(search: str | None = None) -> list[dict[str, Any]]:
 	"""Fetch enabled email templates for composer selection."""
 	import re
@@ -1918,6 +1935,7 @@ def wrap_in_branded_template(body_html: str, template_name: str = "Demo") -> str
 
 
 @frappe.whitelist()
+@sales_user_only
 def render_email_template(template_name: str, contact: str | None = None) -> dict[str, Any]:
 	"""Render email template with personalization variables for the given contact/prospect."""
 	import re
@@ -2026,6 +2044,7 @@ def render_email_template(template_name: str, contact: str | None = None) -> dic
 
 
 @frappe.whitelist()
+@sales_user_only
 def render_email_preview(
 	content: str = "",
 	subject: str = "",
@@ -2115,6 +2134,7 @@ def render_email_preview(
 
 
 @frappe.whitelist()
+@sales_user_only
 def send_task_email(
 	task_name: str | None = None,
 	contact: str | None = None,
@@ -2304,6 +2324,7 @@ def send_task_email(
 
 
 @frappe.whitelist()
+@sales_user_only
 def log_task_call(
 	task_name: str,
 	call_type: str = "Outgoing",
@@ -2370,6 +2391,7 @@ def log_task_call(
 
 
 @frappe.whitelist()
+@sales_user_only
 def bulk_update_tasks(
 	tasks: Any,
 	status: str | None = None,
@@ -2411,6 +2433,7 @@ def bulk_update_tasks(
 
 
 @frappe.whitelist()
+@sales_user_only
 def send_bulk_email(
 	doctype: str,
 	names: Any,
@@ -2561,6 +2584,7 @@ def send_bulk_email(
 
 
 @frappe.whitelist()
+@sales_user_only
 def bulk_send_email_queue(names: list[str] | str, force_send: bool = False) -> dict[str, Any]:
 	"""Bulk send selected Email Queue records using Frappe's native EmailQueue sending mechanism.
 

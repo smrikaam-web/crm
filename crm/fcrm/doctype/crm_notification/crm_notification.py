@@ -32,6 +32,11 @@ class CRMNotification(Document):
 			frappe.publish_realtime("crm_notification", user=self.to_user)
 
 
+from crm.utils import is_booking_hub_only_user
+
+BOOKING_HUB_NOTIFICATION_DOCTYPES = ("Website Booking", "Candidate Application")
+
+
 def get_permission_query_conditions(user=None):
 	if not user:
 		user = frappe.session.user
@@ -39,7 +44,11 @@ def get_permission_query_conditions(user=None):
 	if user == "Administrator" or "System Manager" in frappe.get_roles(user):
 		return ""
 
-	return f"`tabCRM Notification`.`to_user` = {frappe.db.escape(user)}"
+	cond = f"`tabCRM Notification`.`to_user` = {frappe.db.escape(user)}"
+	if is_booking_hub_only_user(user):
+		allowed = ", ".join(frappe.db.escape(dt) for dt in BOOKING_HUB_NOTIFICATION_DOCTYPES)
+		cond = f"({cond} AND `tabCRM Notification`.`reference_doctype` IN ({allowed}))"
+	return cond
 
 
 def has_permission(doc, ptype, user):
@@ -51,6 +60,10 @@ def has_permission(doc, ptype, user):
 
 	if ptype == "create":
 		return False
+
+	if is_booking_hub_only_user(user):
+		if doc.reference_doctype not in BOOKING_HUB_NOTIFICATION_DOCTYPES:
+			return False
 
 	if not doc.to_user:
 		return True
