@@ -170,17 +170,37 @@ def sync_phone_numbers():
 	default_number = settings.default_outbound_number or ""
 
 	for item in remote_numbers:
-		ext_id = str(item.get("id") or item.get("phone_number") or item.get("justcall_number") or "").strip()
-		phone = str(item.get("phone_number") or item.get("justcall_number") or "").strip()
+		if not isinstance(item, dict):
+			continue
+		phone = str(
+			item.get("phone_number")
+			or item.get("justcall_number")
+			or item.get("number")
+			or item.get("friendly_number")
+			or ""
+		).strip()
+		ext_id = str(item.get("id") or phone).strip()
 		if not ext_id or not phone:
 			continue
 
 		caps = item.get("capabilities") if isinstance(item.get("capabilities"), dict) else {}
-		supports_in = int(bool(caps.get("incoming", item.get("incoming_calls", item.get("inbound", True)))))
-		supports_out = int(bool(caps.get("outgoing", item.get("outgoing_calls", item.get("outbound", True)))))
-		country = str(item.get("country_code") or item.get("country") or "").strip()
+		call_cap = str(caps.get("call") or "").lower()
+		default_in = "inbound" in call_cap if call_cap else True
+		default_out = "outbound" in call_cap if call_cap else True
+		supports_in = int(
+			bool(caps.get("incoming", item.get("incoming_calls", item.get("inbound", default_in))))
+		)
+		supports_out = int(
+			bool(caps.get("outgoing", item.get("outgoing_calls", item.get("outbound", default_out))))
+		)
+		raw_country = item.get("country_code") or item.get("country") or ""
+		if isinstance(raw_country, dict):
+			raw_country = raw_country.get("code") or raw_country.get("name") or ""
+		country = str(raw_country).strip()
 		num_type = str(item.get("type") or item.get("number_type") or "Local").strip()
-		line_name = str(item.get("justcall_line_name") or item.get("friendly_name") or "").strip()
+		line_name = str(
+			item.get("justcall_line_name") or item.get("friendly_name") or item.get("friendly_number") or ""
+		).strip()
 
 		if frappe.db.exists("CRM JustCall Number", ext_id):
 			doc = frappe.get_doc("CRM JustCall Number", ext_id)

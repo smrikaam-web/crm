@@ -626,9 +626,13 @@ import LucideMic from '~icons/lucide/mic'
 import LucideMicOff from '~icons/lucide/mic-off'
 import LucideFileText from '~icons/lucide/file-text'
 import { Badge, Dropdown, call, toast } from 'frappe-ui'
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useTelephonyCall } from '@/composables/useTelephonyCall'
-import { defaultCallingMedium, useTelephony } from '@/composables/telephony'
+import {
+  defaultCallingMedium,
+  justCallNumbersVersion,
+  useTelephony,
+} from '@/composables/telephony'
 import {
   validateCallerIdsResponse,
   selectDefaultCallerId,
@@ -940,13 +944,21 @@ async function startJustCall(toNumber) {
 }
 
 async function fetchJustCallNumbers() {
-  if (!isJustCallEnabled.value) return
+  if (!isJustCallEnabled.value) {
+    justCallNumbers.value = []
+    return
+  }
   try {
     const res = await call(
       'crm.integrations.justcall.api.get_available_numbers',
     )
     justCallNumbers.value = res?.numbers || []
-    if (!selectedJustCallNumber.value) {
+    if (
+      !selectedJustCallNumber.value ||
+      !justCallNumbers.value.some(
+        (n) => n.phone_number === selectedJustCallNumber.value,
+      )
+    ) {
       selectedJustCallNumber.value =
         res?.default_number || justCallNumbers.value[0]?.phone_number || ''
     }
@@ -954,6 +966,10 @@ async function fetchJustCallNumbers() {
     justCallNumbers.value = []
   }
 }
+
+watch([isJustCallEnabled, justCallNumbersVersion], () => {
+  fetchJustCallNumbers()
+})
 
 // Fetch authorized Twilio Caller IDs from backend
 async function fetchCallerIds() {

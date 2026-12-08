@@ -258,7 +258,7 @@
 <script setup>
 import Password from '@/components/Controls/Password.vue'
 import SettingsLayoutBase from '@/components/Layouts/SettingsLayoutBase.vue'
-import { setEnabled } from '@/composables/telephony'
+import { bumpJustCallNumbersVersion, setEnabled } from '@/composables/telephony'
 import { call, createDocumentResource, toast } from 'frappe-ui'
 import { computed, onMounted, ref } from 'vue'
 
@@ -320,6 +320,9 @@ async function runTestConnection() {
     await settings.reload()
     if (res?.ok) {
       toast.success(res.message || __('JustCall connection verified'))
+      if (!numbers.value.length && res.numbers_found > 0) {
+        await syncNumbers()
+      }
     } else {
       toast.error(res?.message || __('JustCall connection failed'))
     }
@@ -339,6 +342,7 @@ async function syncNumbers() {
     const res = await call('crm.integrations.justcall.api.sync_phone_numbers')
     numbers.value = res?.numbers || []
     await settings.reload()
+    bumpJustCallNumbersVersion()
     toast.success(
       __('Synchronized {0} JustCall phone number(s)', [res?.synced_count || 0]),
     )
@@ -355,6 +359,7 @@ async function makeDefault(name) {
       number_name: name,
     })
     await Promise.all([loadNumbers(), settings.reload()])
+    bumpJustCallNumbersVersion()
     toast.success(__('Default JustCall outbound number updated'))
   } catch (err) {
     toast.error(err?.messages?.[0] || __('Failed to update default number'))
@@ -368,6 +373,7 @@ async function toggleNumber(num) {
       is_active: num.is_active ? 0 : 1,
     })
     await loadNumbers()
+    bumpJustCallNumbersVersion()
     toast.success(__('JustCall number status updated'))
   } catch (err) {
     toast.error(err?.messages?.[0] || __('Failed to update number status'))

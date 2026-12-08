@@ -151,7 +151,11 @@ import TwilioCallUI from '@/components/Telephony/TwilioCallUI.vue'
 import ExotelCallUI from '@/components/Telephony/ExotelCallUI.vue'
 import JustCallCallUI from '@/components/Telephony/JustCallCallUI.vue'
 import PhoneIcon from '@/components/Icons/PhoneIcon.vue'
-import { defaultCallingMedium, useTelephony } from '@/composables/telephony'
+import {
+  defaultCallingMedium,
+  justCallNumbersVersion,
+  useTelephony,
+} from '@/composables/telephony'
 import { globalStore } from '@/stores/global'
 import {
   DIALPAD_KEYS,
@@ -206,13 +210,21 @@ function isCallActive() {
 }
 
 async function loadJustCallNumbers() {
-  if (!isEnabled('justcall')) return
+  if (!isEnabled('justcall')) {
+    justCallNumbers.value = []
+    return
+  }
   try {
     const res = await call(
       'crm.integrations.justcall.api.get_available_numbers',
     )
     justCallNumbers.value = res?.numbers || []
-    if (!selectedJustCallNumber.value) {
+    if (
+      !selectedJustCallNumber.value ||
+      !justCallNumbers.value.some(
+        (n) => n.phone_number === selectedJustCallNumber.value,
+      )
+    ) {
       selectedJustCallNumber.value =
         res?.default_number || justCallNumbers.value[0]?.phone_number || ''
     }
@@ -220,6 +232,10 @@ async function loadJustCallNumbers() {
     justCallNumbers.value = []
   }
 }
+
+watch([() => isEnabled('justcall'), justCallNumbersVersion], () => {
+  loadJustCallNumbers()
+})
 
 function pressKey(key) {
   mobileNumber.value = (mobileNumber.value || '') + key.digit

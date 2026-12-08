@@ -4,6 +4,11 @@ import { computed, ref } from 'vue'
 const integrations = ref({})
 export const defaultCallingMedium = ref('')
 export const callEnabled = ref(false)
+export const justCallNumbersVersion = ref(0)
+
+export function bumpJustCallNumbersVersion() {
+  justCallNumbersVersion.value += 1
+}
 
 createResource({
   url: 'crm.integrations.api.is_call_integration_enabled',

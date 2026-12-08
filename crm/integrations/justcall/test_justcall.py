@@ -71,6 +71,34 @@ class TestJustCallIntegration(FrappeTestCase):
 			self.assertFalse(res_bad["ok"])
 			self.assertEqual(res_bad["error_code"], "INVALID_CREDENTIALS")
 
+	def test_phone_number_sync_handles_v21_variant_fields(self):
+		mock_resp = MagicMock(status_code=200)
+		mock_resp.json.return_value = {
+			"status": "success",
+			"data": {
+				"phone_numbers": [
+					{
+						"id": 9001,
+						"justcall_number": "+12025550142",
+						"friendly_number": "(202) 555-0142",
+						"country": {"code": "US", "name": "United States"},
+						"number_type": "local",
+						"capabilities": {"call": "Inbound & Outbound"},
+					}
+				]
+			},
+		}
+		with patch("crm.integrations.justcall.client.requests.request", return_value=mock_resp):
+			res = sync_phone_numbers()
+			self.assertTrue(res["ok"])
+			self.assertEqual(res["synced_count"], 1)
+			avail = get_available_numbers()
+			self.assertTrue(avail["enabled"])
+			synced_row = next((n for n in avail["numbers"] if n["name"] == "9001"), None)
+			self.assertIsNotNone(synced_row)
+			self.assertEqual(synced_row["phone_number"], "+12025550142")
+			self.assertEqual(synced_row["country"], "US")
+
 	def test_phone_number_sync_and_capabilities_and_admin_controls(self):
 		mock_resp = MagicMock(status_code=200)
 		mock_resp.json.return_value = {

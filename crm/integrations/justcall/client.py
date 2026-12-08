@@ -119,6 +119,22 @@ class JustCallClient:
 
 		return payload if isinstance(payload, dict) else {"data": payload}
 
+	@staticmethod
+	def _extract_phone_numbers_batch(payload: dict) -> list[dict]:
+		if not isinstance(payload, dict):
+			return []
+		data = payload.get("data")
+		if isinstance(data, list):
+			return data
+		if isinstance(data, dict):
+			for key in ("phone_numbers", "numbers", "items"):
+				if isinstance(data.get(key), list):
+					return data[key]
+		for key in ("phone_numbers", "numbers"):
+			if isinstance(payload.get(key), list):
+				return payload[key]
+		return []
+
 	def list_phone_numbers(self, per_page: int = 50) -> list[dict]:
 		"""Fetch all phone numbers from JustCall v2.1 /phone-numbers endpoint."""
 		numbers: list[dict] = []
@@ -129,9 +145,8 @@ class JustCallClient:
 			if not next_url:
 				break
 			payload = self._request("GET", next_url, params=params)
-			batch = payload.get("data") or []
-			if isinstance(batch, list):
-				numbers.extend(batch)
+			batch = self._extract_phone_numbers_batch(payload)
+			numbers.extend(batch)
 			next_url = payload.get("next_page_link") or None
 			params = None  # next_page_link already includes query string
 
@@ -140,7 +155,7 @@ class JustCallClient:
 	def test_connection(self) -> list[dict]:
 		"""Verify API credentials by fetching phone numbers from JustCall."""
 		payload = self._request("GET", "phone-numbers", params={"per_page": 10, "page": 1})
-		return payload.get("data") or []
+		return self._extract_phone_numbers_batch(payload)
 
 	def initiate_call(self, to_number: str, from_number: str | None = None) -> dict:
 		"""Initiate an outbound call via JustCall v2.1 /calls endpoint."""
