@@ -3,6 +3,10 @@ import './index.css'
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import { createDialog } from './utils/dialogs'
+import {
+  guardFlowLauncherOnBoot,
+  sanitizeFlowLauncherStorage,
+} from './utils/flowLauncherGuard'
 import { initSocket } from './socket'
 import router from './router'
 import translationPlugin from './translation'
@@ -54,6 +58,13 @@ app.use(telemetryPlugin, { app_name: 'crm' })
 
 app.config.globalProperties.$dialog = createDialog
 
+sanitizeFlowLauncherStorage()
+
+function mountApp() {
+  guardFlowLauncherOnBoot()
+  app.mount('#app')
+}
+
 let socket
 if (import.meta.env.DEV) {
   frappeRequest({ url: '/api/method/crm.www.crm.get_context_for_dev' }).then(
@@ -63,13 +74,13 @@ if (import.meta.env.DEV) {
       }
       socket = initSocket()
       app.config.globalProperties.$socket = socket
-      app.mount('#app')
+      mountApp()
     },
   )
 } else {
   socket = initSocket()
   app.config.globalProperties.$socket = socket
-  app.mount('#app')
+  mountApp()
 }
 
 if (import.meta.env.DEV) {

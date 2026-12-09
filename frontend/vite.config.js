@@ -7,17 +7,25 @@ import frappeui from 'frappe-ui/vite'
 
 import fs from 'fs'
 
-// Resolve frappe and whatsapp UI paths, handling both in-bench and mounted workspace execution
+// Resolve frappe and whatsapp UI paths, handling both in-bench and symlinked/mounted workspace execution
+const resolveSiblingUiPath = (appName) => {
+  const candidates = [
+    path.resolve(process.cwd(), `../../${appName}/ui/src`),
+    path.resolve(import.meta.dirname, `../../${appName}/ui/src`),
+    `/home/frappe/frappe-bench/apps/${appName}/ui/src`,
+  ]
+  return candidates.find((candidate) => fs.existsSync(candidate)) || null
+}
+
 const getFrameworkUiPath = () => {
-  const localRelative = path.resolve(import.meta.dirname, '../../frappe/ui/src')
-  if (fs.existsSync(localRelative)) return localRelative
-  return '/home/frappe/frappe-bench/apps/frappe/ui/src'
+  return (
+    resolveSiblingUiPath('frappe') ||
+    '/home/frappe/frappe-bench/apps/frappe/ui/src'
+  )
 }
 
 const getWhatsappUiPath = () => {
-  const localRelative = path.resolve(import.meta.dirname, '../../whatsapp/ui/src')
-  if (fs.existsSync(localRelative)) return localRelative
-  return '/home/frappe/frappe-bench/apps/whatsapp/ui/src'
+  return resolveSiblingUiPath('whatsapp')
 }
 
 // https://vitejs.dev/config/
@@ -73,8 +81,8 @@ export default defineConfig(() => {
     resolve: {
       alias: {
         '@': path.resolve(import.meta.dirname, 'src'),
-        '@whatsapp/ui': getWhatsappUiPath(),
         '@framework/ui': getFrameworkUiPath(),
+        ...(getWhatsappUiPath() ? { '@whatsapp/ui': getWhatsappUiPath() } : {}),
       },
       // ensure the linked @whatsapp/ui package reuses the host app's single copy of each peer:
       // the symlinked source has no node_modules of its own, so dedupe resolves its imports
@@ -151,6 +159,7 @@ export default defineConfig(() => {
       // its esbuild helper breaks Vite 8's dependency scan
       codeLanguages: false,
       buildConfig: {
+        outDir: path.resolve(import.meta.dirname, '../crm/public/frontend'),
         indexHtmlPath: '../crm/www/crm.html',
         emptyOutDir: true,
         sourcemap: true,
