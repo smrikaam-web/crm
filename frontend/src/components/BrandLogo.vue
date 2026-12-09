@@ -1,8 +1,8 @@
 <template>
   <div v-if="brand?.logo">
-    <img :src="brand.logo" class="h-full w-full object-cover" />
+    <img :src="brand.logo" class="h-full w-full object-contain" />
   </div>
-  <CRMLogo v-else class="size-8 shrink-0 rounded-4" />
+  <CRMLogo v-else class="size-8 shrink-0 object-contain" />
 </template>
 
 <script setup>
