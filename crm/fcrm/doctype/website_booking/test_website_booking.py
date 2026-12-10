@@ -327,3 +327,176 @@ class TestWebsiteBooking(FrappeTestCase):
 		self.assertEqual(res_smrikaam.get("submission_type"), "Book a Call")
 		doc_smrikaam = frappe.get_doc("Website Booking", res_smrikaam["booking_id"])
 		self.assertEqual(doc_smrikaam.source, "src_smrikaam")
+
+	def test_calendar_appointments_date_filter_bulk_status_and_delete(self):
+		"""Calendar counts, date filtering, bulk status update, and delete use live DB records."""
+		from crm.api.booking_hub import (
+			bulk_update_booking_status,
+			delete_bookings,
+			get_booking_hub_settings,
+			get_bookings,
+			get_calendar_appointments,
+			save_booking_hub_settings,
+		)
+
+		self._ensure_source("src_smrikaam", "Smrikaam", "smrikaam.com")
+		frappe.set_user("Administrator")
+		prev_settings = get_booking_hub_settings()
+		save_booking_hub_settings(
+			{"delete_bookings": "Administrator Only", "delete_behavior": "Permanent Delete"}
+		)
+		frappe.cache().delete_keys("booking_dedup_*")
+		frappe.cache().delete_keys("rate_limit_booking_*")
+
+		try:
+			target_date = "2027-03-15"
+			cal_before = get_calendar_appointments(month="2027-03", timezone="Asia/Kolkata")
+			baseline = cal_before["dates"].get(target_date, 0)
+
+			r1 = create_booking(
+				source_id="src_smrikaam",
+				request_domain="https://smrikaam.com",
+				customer_name="Calendar User One",
+				email=f"cal1.{frappe.generate_hash(length=6)}@example.com",
+				phone="+91 9876500001",
+				appointment_date=target_date,
+				appointment_time="10:00 AM",
+			)
+			r2 = create_booking(
+				source_id="src_smrikaam",
+				request_domain="https://smrikaam.com",
+				customer_name="Calendar User Two",
+				email=f"cal2.{frappe.generate_hash(length=6)}@example.com",
+				phone="+91 9876500002",
+				appointment_date=target_date,
+				appointment_time="03:00 PM",
+			)
+			b1, b2 = r1["booking_id"], r2["booking_id"]
+
+			cal = get_calendar_appointments(month="2027-03", timezone="Asia/Kolkata")
+			self.assertEqual(cal["dates"].get(target_date), baseline + 2)
+			self.assertNotIn("2027-03-16", cal["dates"])
+
+			filtered = get_bookings(
+				submission_type="all",
+				appointment_date=target_date,
+				timezone="Asia/Kolkata",
+				page_length=50,
+			)
+			returned_ids = {b["name"] for b in filtered["bookings"]}
+			self.assertIn(b1, returned_ids)
+			self.assertIn(b2, returned_ids)
+
+			bulk_res = bulk_update_booking_status([b1, b2], "Confirmed")
+			self.assertEqual(bulk_res.get("updated_count"), 2)
+			self.assertEqual(frappe.db.get_value("Website Booking", b1, "booking_status"), "Confirmed")
+
+			del_res = delete_bookings([b1])
+			self.assertEqual(del_res.get("deleted_count"), 1)
+			self.assertEqual(del_res.get("mode"), "permanent_delete")
+			cal_after = get_calendar_appointments(month="2027-03", timezone="Asia/Kolkata")
+			self.assertEqual(cal_after["dates"].get(target_date), baseline + 1)
+			delete_bookings([b2])
+		finally:
+			save_booking_hub_settings(prev_settings)
+
+	def _ensure_test_user(self, email: str, role: str):
+		if not frappe.db.exists("User", email):
+			user = frappe.get_doc(
+				{
+					"doctype": "User",
+					"email": email,
+					"first_name": role,
+					"send_welcome_email": 0,
+					"roles": [{"role": role}],
+				}
+			)
+			user.insert(ignore_permissions=True)
+		return email
+
+	def test_booking_hub_security_and_authorization_policies(self):
+		"""Enforce Administrator-only deletion, Soft Delete, bulk status policy, and settings checks."""
+		from crm.api.booking_hub import (
+			bulk_update_booking_status,
+			delete_bookings,
+			get_booking_hub_settings,
+			save_booking_hub_settings,
+		)
+
+		self._ensure_source("src_smrikaam", "Smrikaam", "smrikaam.com")
+		frappe.set_user("Administrator")
+		prev_settings = get_booking_hub_settings()
+		sales_mgr = self._ensure_test_user(
+			f"bh_mgr_{frappe.generate_hash(length=5)}@example.com", "Sales Manager"
+		)
+		sales_usr = self._ensure_test_user(
+			f"bh_usr_{frappe.generate_hash(length=5)}@example.com", "Sales User"
+		)
+
+		frappe.cache().delete_keys("booking_dedup_*")
+		frappe.cache().delete_keys("rate_limit_booking_*")
+		r = create_booking(
+			source_id="src_smrikaam",
+			request_domain="https://smrikaam.com",
+			customer_name="Security Test User",
+			email=f"sec.{frappe.generate_hash(length=6)}@example.com",
+			phone="+91 9876500099",
+			appointment_date="2027-04-10",
+			appointment_time="11:00 AM",
+		)
+		bid = r["booking_id"]
+
+		try:
+			save_booking_hub_settings(
+				{
+					"view_bookings": "All CRM Users",
+					"manage_bookings": "Manager & Administrator",
+					"delete_bookings": "Administrator Only",
+					"delete_behavior": "Soft Delete",
+				}
+			)
+
+			# Sales User cannot bulk-update when manage_bookings is Manager & Administrator
+			frappe.set_user(sales_usr)
+			with self.assertRaises(frappe.PermissionError):
+				bulk_update_booking_status([bid], "Confirmed")
+
+			# Sales Manager CAN bulk-update, but invalid status is rejected
+			frappe.set_user(sales_mgr)
+			res_ok = bulk_update_booking_status([bid], "Confirmed")
+			self.assertEqual(res_ok.get("updated_count"), 1)
+			with self.assertRaises(frappe.ValidationError):
+				bulk_update_booking_status([bid], "InvalidStatus")
+
+			# Sales Manager CANNOT delete under Administrator Only
+			with self.assertRaises(frappe.PermissionError):
+				delete_bookings([bid])
+
+			# Sales Manager CANNOT alter admin-only permission/deletion policies
+			with self.assertRaises(frappe.PermissionError):
+				save_booking_hub_settings({"delete_bookings": "Manager & Administrator"})
+
+			# Administrator Soft Delete never permanently deletes record
+			frappe.set_user("Administrator")
+			soft_res = delete_bookings([bid])
+			self.assertEqual(soft_res.get("mode"), "soft_delete")
+			self.assertTrue(frappe.db.exists("Website Booking", bid))
+			self.assertEqual(frappe.db.get_value("Website Booking", bid, "booking_status"), "Cancelled")
+
+			# Administrator Permanent Delete removes record
+			save_booking_hub_settings({"delete_behavior": "Permanent Delete"})
+			perm_res = delete_bookings([bid])
+			self.assertEqual(perm_res.get("mode"), "permanent_delete")
+			self.assertFalse(frappe.db.exists("Website Booking", bid))
+		finally:
+			frappe.set_user("Administrator")
+			if frappe.db.exists("Website Booking", bid):
+				if frappe.db.table_exists("Website Booking Activity"):
+					frappe.db.delete("Website Booking Activity", {"booking": bid})
+				if frappe.db.table_exists("CRM Notification"):
+					frappe.db.delete(
+						"CRM Notification",
+						{"reference_doctype": "Website Booking", "reference_name": bid},
+					)
+				frappe.delete_doc("Website Booking", bid)
+			save_booking_hub_settings(prev_settings)

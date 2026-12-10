@@ -431,11 +431,42 @@ def create_booking(**kwargs):
 # ==============================================================================
 
 
-def _require_booking_hub_permission(doctype: str = "Website Booking", ptype: str = "read", doc: str | None = None):
+def _require_booking_hub_permission(
+	doctype: str = "Website Booking", ptype: str = "read", doc: str | None = None
+):
 	if not frappe.session.user or frappe.session.user == "Guest":
 		frappe.throw(_("Authentication required."), frappe.PermissionError)
 	if not frappe.has_permission(doctype, ptype=ptype, doc=doc):
 		frappe.throw(_("Not permitted to access Booking Hub."), frappe.PermissionError)
+
+
+def _is_booking_hub_admin() -> bool:
+	if not frappe.session.user or frappe.session.user == "Guest":
+		return False
+	if frappe.session.user == "Administrator":
+		return True
+	return "System Manager" in frappe.get_roles(frappe.session.user)
+
+
+def _is_booking_hub_manager() -> bool:
+	if _is_booking_hub_admin():
+		return True
+	return "Sales Manager" in frappe.get_roles(frappe.session.user)
+
+
+def _enforce_booking_hub_policy(policy_key: str, default_policy: str):
+	settings = _read_booking_hub_settings_dict()
+	policy = settings.get(policy_key, default_policy)
+	if policy == "Administrator Only" and not _is_booking_hub_admin():
+		frappe.throw(
+			_("Administrator permission is required for this Booking Hub action."),
+			frappe.PermissionError,
+		)
+	if policy == "Manager & Administrator" and not _is_booking_hub_manager():
+		frappe.throw(
+			_("Manager or Administrator permission is required for this Booking Hub action."),
+			frappe.PermissionError,
+		)
 
 
 @frappe.whitelist()
@@ -445,6 +476,7 @@ def get_booking_hub_summary():
 	(main website Book a Call appointments only; excludes Talent Shortlist Enquiries and Workforce source).
 	"""
 	_require_booking_hub_permission("Website Booking", "read")
+	_enforce_booking_hub_policy("view_bookings", "All CRM Users")
 	book_a_call_filter = {"submission_type": "Book a Call"}
 
 	total_bookings = frappe.db.count("Website Booking", book_a_call_filter)
@@ -456,6 +488,10 @@ def get_booking_hub_summary():
 			"booking_status": ["in", ["Upcoming", "Confirmed", "Rescheduled"]],
 		},
 	)
+	confirmed_appointments = frappe.db.count(
+		"Website Booking",
+		{**book_a_call_filter, "booking_status": "Confirmed"},
+	)
 	completed_appointments = frappe.db.count(
 		"Website Booking",
 		{**book_a_call_filter, "booking_status": "Completed"},
@@ -465,30 +501,31 @@ def get_booking_hub_summary():
 		{**book_a_call_filter, "booking_status": "Cancelled"},
 	)
 
-	# Fetch active website sources for Booking Hub (Main sites + Smrikaam Workforce + Smrikaam Workforce Careers)
-	sources = frappe.get_all(
+	# Fetch website sources for Booking Hub (Main sites + Smrikaam Workforce + Smrikaam Workforce Careers)
+	source_fields = [
+		"name",
+		"source_id",
+		"source_name",
+		"domain",
+		"website_type",
+		"description",
+		"connection_status",
+		"is_active",
+		"credential_reference",
+		"last_successful_booking",
+		"total_bookings",
+		"new_bookings",
+		"creation",
+	]
+	all_sources = frappe.get_all(
 		"Website Booking Source",
-		filters={"is_active": 1},
-		fields=[
-			"name",
-			"source_id",
-			"source_name",
-			"domain",
-			"website_type",
-			"description",
-			"connection_status",
-			"is_active",
-			"credential_reference",
-			"last_successful_booking",
-			"total_bookings",
-			"new_bookings",
-			"creation",
-		],
+		fields=source_fields,
 		order_by="creation asc",
 	)
+	sources = [s for s in all_sources if s.get("is_active")]
 
 	# Recalculate per-source counts according to each source's workflow
-	for src in sources:
+	for src in all_sources:
 		sname = (src.get("source_name") or "").strip()
 		sid = (src.get("source_id") or "").strip()
 		if sid == "src_smrikaam_workforce" or sname == "Smrikaam Workforce":
@@ -524,6 +561,7 @@ def get_booking_hub_summary():
 		"total_bookings": total_bookings,
 		"new_bookings": new_bookings,
 		"upcoming_appointments": upcoming_appointments,
+		"confirmed_appointments": confirmed_appointments,
 		"completed_appointments": completed_appointments,
 		"cancelled_appointments": cancelled_appointments,
 	}
@@ -532,6 +570,7 @@ def get_booking_hub_summary():
 		"counts": counts,
 		"metrics": counts,
 		"sources": sources,
+		"all_sources": all_sources,
 	}
 
 
@@ -616,12 +655,191 @@ def get_talent_enquiries(
 	)
 
 
+def _resolve_source_workflow(source_id: str | None) -> tuple[str | None, str | None]:
+	"""Return (workflow_type, resolved_source_id) for a Website Booking Source."""
+	if not source_id or source_id == "all":
+		return None, None
+	sid = str(source_id).strip()
+	if sid == "src_smrikaam_workforce":
+		return "talent_enquiry", sid
+	if sid == "src_smrikaam_workforce_careers":
+		return "candidate_application", sid
+
+	sname = (
+		frappe.db.get_value("Website Booking Source", sid, "source_name")
+		or frappe.db.get_value("Website Booking Source", {"source_id": sid}, "source_name")
+		or ""
+	).strip()
+	if sname == "Smrikaam Workforce":
+		return "talent_enquiry", sid
+	if sname == "Smrikaam Workforce Careers":
+		return "candidate_application", sid
+	return "book_a_call", sid
+
+
+def _fetch_candidate_application_rows(
+	booking_status: str | None = None,
+	search: str | None = None,
+	source_id: str = "src_smrikaam_workforce_careers",
+):
+	"""Return Candidate Application rows normalized to the Website Booking list shape."""
+	if not frappe.db.table_exists("Candidate Application"):
+		return []
+	if not frappe.has_permission("Candidate Application", "read"):
+		return []
+
+	filters = {}
+	if booking_status and booking_status != "all":
+		filters["application_status"] = booking_status
+
+	or_filters = []
+	if search and search.strip():
+		s = f"%{search.strip()}%"
+		or_filters = [
+			["Candidate Application", "applicant_name", "like", s],
+			["Candidate Application", "email", "like", s],
+			["Candidate Application", "phone", "like", s],
+			["Candidate Application", "name", "like", s],
+			["Candidate Application", "preferred_job_function", "like", s],
+		]
+
+	apps = frappe.get_all(
+		"Candidate Application",
+		fields=[
+			"name",
+			"applicant_name",
+			"email",
+			"phone",
+			"preferred_job_function",
+			"preferred_industry",
+			"application_status",
+			"source_website",
+			"submitted_on",
+			"creation",
+		],
+		filters=filters,
+		or_filters=or_filters if or_filters else None,
+		order_by="creation desc",
+	)
+
+	rows = []
+	for app in apps:
+		submitted_val = app.get("submitted_on") or app.get("creation")
+		app_date = str(submitted_val)[:10] if submitted_val else ""
+		rows.append(
+			{
+				"name": app.get("name"),
+				"booking_reference": app.get("name"),
+				"source": source_id,
+				"source_name": "Smrikaam Workforce Careers",
+				"submission_type": "Candidate Application",
+				"customer_name": app.get("applicant_name"),
+				"company_name": app.get("preferred_job_function") or app.get("preferred_industry") or "",
+				"email": app.get("email"),
+				"phone": app.get("phone"),
+				"interested_service": app.get("preferred_job_function"),
+				"source_website": app.get("source_website"),
+				"appointment_date": app_date,
+				"appointment_time": "",
+				"booking_status": app.get("application_status"),
+				"submitted_at": submitted_val,
+				"creation": app.get("creation"),
+				"record_type": "candidate_application",
+			}
+		)
+	return rows
+
+
+def _get_booking_hub_timezone(tz_override: str | None = None) -> str:
+	if tz_override and str(tz_override).strip():
+		return str(tz_override).strip()
+	settings = _read_booking_hub_settings_dict()
+	if settings.get("timezone"):
+		return str(settings["timezone"]).strip()
+	return frappe.utils.get_system_timezone() or "UTC"
+
+
+def _get_row_effective_date(row: dict, tz_name: str = "UTC") -> str:
+	"""Resolve a booking or candidate application row's calendar date (YYYY-MM-DD) in tz_name."""
+	appt_date = row.get("appointment_date")
+	if appt_date:
+		s = str(appt_date).strip()
+		if len(s) >= 10:
+			return s[:10]
+
+	raw_dt = row.get("submitted_at") or row.get("submitted_on") or row.get("creation")
+	if not raw_dt:
+		return ""
+	try:
+		from zoneinfo import ZoneInfo
+
+		dt = get_datetime(raw_dt)
+		sys_tz = ZoneInfo(frappe.utils.get_system_timezone() or "UTC")
+		target_tz = ZoneInfo(tz_name or "UTC")
+		if dt.tzinfo is None:
+			dt = dt.replace(tzinfo=sys_tz)
+		return dt.astimezone(target_tz).strftime("%Y-%m-%d")
+	except Exception:
+		return str(raw_dt).strip()[:10]
+
+
+VALID_BOOKING_STATUSES = {
+	"New",
+	"Upcoming",
+	"Confirmed",
+	"Completed",
+	"Cancelled",
+	"Rescheduled",
+}
+VALID_APPLICATION_STATUSES = {
+	"Applied",
+	"Under Review",
+	"Shortlisted",
+	"Interview",
+	"Selected",
+	"Rejected",
+}
+VALID_VIEW_POLICIES = {"All CRM Users", "Manager & Administrator", "Administrator Only"}
+VALID_MANAGE_POLICIES = {"All CRM Users", "Manager & Administrator", "Administrator Only"}
+VALID_DELETE_POLICIES = {"Administrator Only", "Manager & Administrator"}
+VALID_DATE_FORMATS = {"MMM DD, YYYY", "YYYY-MM-DD", "DD/MM/YYYY"}
+VALID_DELETE_BEHAVIORS = {"Soft Delete", "Permanent Delete"}
+
+
+def _default_booking_hub_settings() -> dict:
+	return {
+		"view_bookings": "All CRM Users",
+		"manage_bookings": "Manager & Administrator",
+		"delete_bookings": "Administrator Only",
+		"timezone": frappe.utils.get_system_timezone() or "Asia/Kolkata",
+		"date_format": "MMM DD, YYYY",
+		"delete_behavior": "Soft Delete",
+	}
+
+
+def _read_booking_hub_settings_dict() -> dict:
+	defaults = _default_booking_hub_settings()
+	raw = frappe.db.get_default("booking_hub_settings")
+	if raw:
+		try:
+			parsed = json.loads(raw)
+			if isinstance(parsed, dict):
+				for k in defaults:
+					if k in parsed:
+						defaults[k] = parsed[k]
+		except Exception:
+			pass
+	return defaults
+
+
 @frappe.whitelist()
 def get_bookings(
 	source_id: str | None = None,
 	booking_status: str | None = None,
 	submission_type: str | None = "Book a Call",
 	search: str | None = None,
+	appointment_date: str | None = None,
+	timezone: str | None = None,
 	start: int = 0,
 	page_length: int = 20,
 	sort_by: str = "creation",
@@ -632,8 +850,11 @@ def get_bookings(
 	Defaults to 'Book a Call' so Booking Hub remains isolated from Talent Shortlist Enquiries.
 	"""
 	_require_booking_hub_permission("Website Booking", "read")
-	start = int(start or 0)
-	page_length = min(int(page_length or 20), 100)
+	_enforce_booking_hub_policy("view_bookings", "All CRM Users")
+	start = max(int(start or 0), 0)
+	page_length = min(max(int(page_length or 20), 1), 100)
+	tz_name = _get_booking_hub_timezone(timezone)
+	target_date = str(appointment_date).strip()[:10] if appointment_date else None
 
 	valid_sort_fields = {
 		"creation",
@@ -649,16 +870,39 @@ def get_bookings(
 		sort_by = "creation"
 
 	sort_order = "desc" if str(sort_order).lower() == "desc" else "asc"
+	source_workflow, resolved_source_id = _resolve_source_workflow(source_id)
+
+	if source_workflow == "candidate_application" or submission_type == "Candidate Application":
+		rows = _fetch_candidate_application_rows(
+			booking_status=booking_status,
+			search=search,
+			source_id=resolved_source_id or "src_smrikaam_workforce_careers",
+		)
+		if target_date:
+			rows = [r for r in rows if _get_row_effective_date(r, tz_name) == target_date]
+		reverse = sort_order == "desc"
+		rows.sort(key=lambda r: str(r.get(sort_by) or ""), reverse=reverse)
+		total_count = len(rows)
+		items = rows[start : start + page_length]
+		return {
+			"items": items,
+			"bookings": items,
+			"total_count": total_count,
+			"start": start,
+			"page_length": page_length,
+		}
 
 	filters = {}
-	if source_id and source_id != "all":
-		filters["source"] = source_id
+	if source_workflow == "talent_enquiry":
+		filters["submission_type"] = "Talent Shortlist Enquiry"
+	else:
+		if resolved_source_id:
+			filters["source"] = resolved_source_id
+		if submission_type and submission_type != "all":
+			filters["submission_type"] = submission_type
 
 	if booking_status and booking_status != "all":
 		filters["booking_status"] = booking_status
-
-	if submission_type and submission_type != "all":
-		filters["submission_type"] = submission_type
 
 	or_filters = []
 	if search and search.strip():
@@ -675,6 +919,87 @@ def get_bookings(
 			["Website Booking", "skills", "like", s],
 		]
 
+	wb_fields = [
+		"name",
+		"booking_reference",
+		"source",
+		"source_name",
+		"submission_type",
+		"customer_name",
+		"company_name",
+		"email",
+		"phone",
+		"interested_service",
+		"hiring_requirement",
+		"positions",
+		"skills",
+		"source_website",
+		"appointment_date",
+		"appointment_time",
+		"timezone",
+		"booking_status",
+		"assigned_to",
+		"page_url",
+		"submitted_at",
+		"creation",
+		"message",
+		"internal_notes",
+	]
+
+	# Combined 'All Sources' mode across Website Booking + Candidate Application
+	if not resolved_source_id and submission_type == "all":
+		wb_items = frappe.get_all(
+			"Website Booking",
+			fields=wb_fields,
+			filters=filters,
+			or_filters=or_filters if or_filters else None,
+			order_by=f"{sort_by} {sort_order}",
+		)
+		for row in wb_items:
+			if row.get("submission_type") == "Talent Shortlist Enquiry" and not row.get("source_name"):
+				row["source_name"] = "Smrikaam Workforce"
+
+		ca_items = _fetch_candidate_application_rows(
+			booking_status=booking_status,
+			search=search,
+		)
+		combined = list(wb_items) + ca_items
+		if target_date:
+			combined = [r for r in combined if _get_row_effective_date(r, tz_name) == target_date]
+		reverse = sort_order == "desc"
+		combined.sort(key=lambda r: str(r.get(sort_by) or ""), reverse=reverse)
+		total_count = len(combined)
+		items = combined[start : start + page_length]
+		return {
+			"items": items,
+			"bookings": items,
+			"total_count": total_count,
+			"start": start,
+			"page_length": page_length,
+		}
+
+	if target_date:
+		all_items = frappe.get_all(
+			"Website Booking",
+			fields=wb_fields,
+			filters=filters,
+			or_filters=or_filters if or_filters else None,
+			order_by=f"{sort_by} {sort_order}",
+		)
+		filtered_items = [r for r in all_items if _get_row_effective_date(r, tz_name) == target_date]
+		for row in filtered_items:
+			if row.get("submission_type") == "Talent Shortlist Enquiry" and not row.get("source_name"):
+				row["source_name"] = "Smrikaam Workforce"
+		total_count = len(filtered_items)
+		items = filtered_items[start : start + page_length]
+		return {
+			"items": items,
+			"bookings": items,
+			"total_count": total_count,
+			"start": start,
+			"page_length": page_length,
+		}
+
 	if or_filters:
 		total_count = len(
 			frappe.get_all(
@@ -689,38 +1014,16 @@ def get_bookings(
 
 	items = frappe.get_all(
 		"Website Booking",
-		fields=[
-			"name",
-			"booking_reference",
-			"source",
-			"source_name",
-			"submission_type",
-			"customer_name",
-			"company_name",
-			"email",
-			"phone",
-			"interested_service",
-			"hiring_requirement",
-			"positions",
-			"skills",
-			"source_website",
-			"appointment_date",
-			"appointment_time",
-			"timezone",
-			"booking_status",
-			"assigned_to",
-			"page_url",
-			"submitted_at",
-			"creation",
-			"message",
-			"internal_notes",
-		],
+		fields=wb_fields,
 		filters=filters,
 		or_filters=or_filters if or_filters else None,
 		order_by=f"{sort_by} {sort_order}",
 		start=start,
 		page_length=page_length,
 	)
+	for row in items:
+		if row.get("submission_type") == "Talent Shortlist Enquiry" and not row.get("source_name"):
+			row["source_name"] = "Smrikaam Workforce"
 
 	return {
 		"items": items,
@@ -729,6 +1032,252 @@ def get_bookings(
 		"start": start,
 		"page_length": page_length,
 	}
+
+
+@frappe.whitelist()
+def get_calendar_appointments(
+	month: str | None = None,
+	source_id: str | None = None,
+	timezone: str | None = None,
+):
+	"""
+	Returns appointment counts grouped by YYYY-MM-DD for a given YYYY-MM month
+	across all permitted Booking Hub sources using a single source of truth.
+	"""
+	_require_booking_hub_permission("Website Booking", "read")
+	_enforce_booking_hub_policy("view_bookings", "All CRM Users")
+	tz_name = _get_booking_hub_timezone(timezone)
+
+	if not month or not re.match(r"^\d{4}-\d{2}$", str(month).strip()):
+		try:
+			from zoneinfo import ZoneInfo
+
+			now_tz = datetime.datetime.now(ZoneInfo(tz_name))
+			month = now_tz.strftime("%Y-%m")
+		except Exception:
+			month = now_datetime().strftime("%Y-%m")
+	else:
+		month = str(month).strip()
+
+	source_workflow, resolved_source_id = _resolve_source_workflow(source_id)
+
+	dates: dict[str, int] = {}
+
+	if source_workflow != "candidate_application":
+		wb_filters = {}
+		if source_workflow == "talent_enquiry":
+			wb_filters["submission_type"] = "Talent Shortlist Enquiry"
+		elif resolved_source_id:
+			wb_filters["source"] = resolved_source_id
+
+		wb_rows = frappe.get_all(
+			"Website Booking",
+			fields=["name", "appointment_date", "submitted_at", "creation"],
+			filters=wb_filters,
+		)
+		for row in wb_rows:
+			d = _get_row_effective_date(row, tz_name)
+			if d and d.startswith(month):
+				dates[d] = dates.get(d, 0) + 1
+
+	if not resolved_source_id or source_workflow == "candidate_application":
+		ca_rows = _fetch_candidate_application_rows(
+			source_id=resolved_source_id or "src_smrikaam_workforce_careers"
+		)
+		for row in ca_rows:
+			d = _get_row_effective_date(row, tz_name)
+			if d and d.startswith(month):
+				dates[d] = dates.get(d, 0) + 1
+
+	return {
+		"month": month,
+		"timezone": tz_name,
+		"dates": dates,
+		"total_appointments_in_month": sum(dates.values()),
+	}
+
+
+def _validate_booking_id_list(booking_ids) -> list[str]:
+	if isinstance(booking_ids, str):
+		try:
+			booking_ids = json.loads(booking_ids)
+		except Exception:
+			frappe.throw(_("Invalid booking IDs payload."), frappe.ValidationError)
+	if not isinstance(booking_ids, list) or not booking_ids:
+		frappe.throw(_("No bookings selected."), frappe.ValidationError)
+	cleaned = []
+	for bid in booking_ids:
+		if not isinstance(bid, str) or not bid.strip():
+			frappe.throw(_("Invalid booking ID."), frappe.ValidationError)
+		if bid.strip() not in cleaned:
+			cleaned.append(bid.strip())
+	return cleaned
+
+
+@frappe.whitelist()
+def bulk_update_booking_status(booking_ids, status: str):
+	"""Update status for one or more selected bookings / candidate applications."""
+	_require_booking_hub_permission("Website Booking", "write")
+	_enforce_booking_hub_policy("manage_bookings", "Manager & Administrator")
+
+	cleaned_ids = _validate_booking_id_list(booking_ids)
+	target_status = str(status or "").strip()
+	if not target_status:
+		frappe.throw(_("Status is required."), frappe.ValidationError)
+
+	updated = 0
+	for bid in cleaned_ids:
+		if frappe.db.exists("Website Booking", bid):
+			if target_status not in VALID_BOOKING_STATUSES:
+				frappe.throw(
+					_("Invalid booking status: {0}").format(target_status),
+					frappe.ValidationError,
+				)
+			_require_booking_hub_permission("Website Booking", "write", bid)
+			doc = frappe.get_doc("Website Booking", bid)
+			old_status = doc.booking_status
+			doc.booking_status = target_status
+			doc.save()
+			log_booking_activity(
+				bid,
+				"Status Changed",
+				f"Bulk status changed from {old_status} to {target_status}",
+			)
+			updated += 1
+		elif frappe.db.table_exists("Candidate Application") and frappe.db.exists(
+			"Candidate Application", bid
+		):
+			if target_status not in VALID_APPLICATION_STATUSES:
+				frappe.throw(
+					_("Invalid application status: {0}").format(target_status),
+					frappe.ValidationError,
+				)
+			_require_booking_hub_permission("Candidate Application", "write", bid)
+			frappe.db.set_value("Candidate Application", bid, "application_status", target_status)
+			updated += 1
+		else:
+			frappe.throw(_("Booking not found: {0}").format(bid), frappe.DoesNotExistError)
+
+	return {"status": "success", "updated_count": updated}
+
+
+@frappe.whitelist()
+def delete_bookings(booking_ids):
+	"""
+	Delete or soft-delete selected bookings, strictly enforcing the configured
+	delete_bookings policy and delete_behavior setting.
+	"""
+	_require_booking_hub_permission("Website Booking", "delete")
+	_enforce_booking_hub_policy("delete_bookings", "Administrator Only")
+
+	cleaned_ids = _validate_booking_id_list(booking_ids)
+	settings = _read_booking_hub_settings_dict()
+	delete_behavior = settings.get("delete_behavior", "Soft Delete")
+
+	processed = 0
+	for bid in cleaned_ids:
+		if frappe.db.exists("Website Booking", bid):
+			_require_booking_hub_permission("Website Booking", "delete", bid)
+			if delete_behavior == "Soft Delete":
+				_require_booking_hub_permission("Website Booking", "write", bid)
+				doc = frappe.get_doc("Website Booking", bid)
+				doc.booking_status = "Cancelled"
+				note_line = f"[Soft Deleted by {frappe.session.user} on {now_datetime()}]"
+				doc.internal_notes = (
+					f"{doc.internal_notes}\n{note_line}".strip() if doc.internal_notes else note_line
+				)
+				doc.save()
+				log_booking_activity(
+					bid,
+					"Soft Deleted",
+					f"Booking soft-deleted (marked Cancelled) by {frappe.session.user}",
+				)
+			else:
+				if frappe.db.table_exists("Website Booking Activity"):
+					frappe.db.delete("Website Booking Activity", {"booking": bid})
+				if frappe.db.table_exists("CRM Notification"):
+					frappe.db.delete(
+						"CRM Notification",
+						{"reference_doctype": "Website Booking", "reference_name": bid},
+					)
+				frappe.delete_doc("Website Booking", bid)
+			processed += 1
+		elif frappe.db.table_exists("Candidate Application") and frappe.db.exists(
+			"Candidate Application", bid
+		):
+			_require_booking_hub_permission("Candidate Application", "delete", bid)
+			if delete_behavior == "Soft Delete":
+				_require_booking_hub_permission("Candidate Application", "write", bid)
+				frappe.db.set_value("Candidate Application", bid, "application_status", "Rejected")
+			else:
+				frappe.delete_doc("Candidate Application", bid)
+			processed += 1
+		else:
+			frappe.throw(_("Booking not found: {0}").format(bid), frappe.DoesNotExistError)
+
+	return {
+		"status": "success",
+		"deleted_count": processed,
+		"mode": "soft_delete" if delete_behavior == "Soft Delete" else "permanent_delete",
+	}
+
+
+@frappe.whitelist()
+def get_booking_hub_settings():
+	"""Return Booking Hub settings."""
+	_require_booking_hub_permission("Website Booking", "read")
+	_enforce_booking_hub_policy("view_bookings", "All CRM Users")
+	return _read_booking_hub_settings_dict()
+
+
+@frappe.whitelist()
+def save_booking_hub_settings(settings):
+	"""Persist Booking Hub settings with strict role and value validation."""
+	if not _is_booking_hub_manager():
+		frappe.throw(_("Not authorized to modify Booking Hub settings."), frappe.PermissionError)
+
+	if isinstance(settings, str):
+		try:
+			settings = json.loads(settings)
+		except Exception:
+			frappe.throw(_("Invalid settings payload."), frappe.ValidationError)
+	if not isinstance(settings, dict):
+		frappe.throw(_("Invalid settings payload."), frappe.ValidationError)
+
+	admin_only_keys = {"view_bookings", "manage_bookings", "delete_bookings", "delete_behavior"}
+	if any(k in admin_only_keys for k in settings) and not _is_booking_hub_admin():
+		frappe.throw(
+			_("Administrator permission is required to modify Booking Hub permission or deletion policies."),
+			frappe.PermissionError,
+		)
+
+	current = _read_booking_hub_settings_dict()
+	allowed_keys = set(current.keys())
+
+	for k, v in settings.items():
+		if k not in allowed_keys:
+			continue
+		if k == "view_bookings" and v not in VALID_VIEW_POLICIES:
+			frappe.throw(_("Invalid view_bookings policy."), frappe.ValidationError)
+		elif k == "manage_bookings" and v not in VALID_MANAGE_POLICIES:
+			frappe.throw(_("Invalid manage_bookings policy."), frappe.ValidationError)
+		elif k == "delete_bookings" and v not in VALID_DELETE_POLICIES:
+			frappe.throw(_("Invalid delete_bookings policy."), frappe.ValidationError)
+		elif k == "date_format" and v not in VALID_DATE_FORMATS:
+			frappe.throw(_("Invalid date_format."), frappe.ValidationError)
+		elif k == "delete_behavior" and v not in VALID_DELETE_BEHAVIORS:
+			frappe.throw(_("Invalid delete_behavior."), frappe.ValidationError)
+		elif k == "timezone":
+			from zoneinfo import ZoneInfo
+
+			try:
+				ZoneInfo(str(v))
+			except Exception:
+				frappe.throw(_("Invalid timezone."), frappe.ValidationError)
+		current[k] = v
+
+	frappe.db.set_default("booking_hub_settings", json.dumps(current))
+	return {"status": "success", "settings": current}
 
 
 @frappe.whitelist()
@@ -1409,7 +1958,7 @@ def send_booking_email_notification(booking_doc, source_doc=None):
 								<td class="label">Source Website:</td>
 								<td class="value"><a href="{source_website}" style="color: #0284c7; text-decoration: none;">{source_website}</a></td>
 							</tr>
-							{f'<tr><td class="label">Page URL:</td><td class="value"><a href="{page_url}" style="color: #0284c7; text-decoration: none;">{page_url}</a></td></tr>' if page_url else ''}
+							{f'<tr><td class="label">Page URL:</td><td class="value"><a href="{page_url}" style="color: #0284c7; text-decoration: none;">{page_url}</a></td></tr>' if page_url else ""}
 						</table>
 
 						<div class="message-box">
@@ -1516,7 +2065,7 @@ def send_booking_email_notification(booking_doc, source_doc=None):
 								<td class="label">Source:</td>
 								<td class="value">{source_name}</td>
 							</tr>
-							{f'<tr><td class="label">Page URL:</td><td class="value"><a href="{page_url}" style="color: #2563eb; text-decoration: none;">{page_url}</a></td></tr>' if page_url else ''}
+							{f'<tr><td class="label">Page URL:</td><td class="value"><a href="{page_url}" style="color: #2563eb; text-decoration: none;">{page_url}</a></td></tr>' if page_url else ""}
 						</table>
 
 						<div class="message-box">
@@ -1567,7 +2116,10 @@ def send_booking_notification(booking_doc, source_doc):
 	# Target recipients: Sales Managers, System Managers, and Booking Hub Users
 	recipients = frappe.get_all(
 		"Has Role",
-		filters={"role": ["in", ["Sales Manager", "System Manager", "Booking Hub User"]], "parenttype": "User"},
+		filters={
+			"role": ["in", ["Sales Manager", "System Manager", "Booking Hub User"]],
+			"parenttype": "User",
+		},
 		fields=["parent as user"],
 		distinct=True,
 	)
