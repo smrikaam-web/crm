@@ -9,7 +9,6 @@ from frappe import _
 
 from crm.utils import sales_user_only
 
-
 CRM_ADMIN_ROLES = {"System Manager", "Sales Manager", "Sales Master Manager"}
 
 VALID_STATUSES = ["To Do", "In Progress", "Pending", "Callback", "Follow up", "Not Interested"]
@@ -210,6 +209,7 @@ def is_valid_iana(tz_str: str | None) -> bool:
 		return False
 	try:
 		from zoneinfo import ZoneInfo
+
 		ZoneInfo(tz_clean)
 		return True
 	except Exception:
@@ -230,23 +230,29 @@ def resolve_country_for_contact(contact_name: str, org_name: str | None = None) 
 		pass
 
 	# 2. Address directly linked to Contact
-	country_res = frappe.db.sql("""
+	country_res = frappe.db.sql(
+		"""
 		SELECT a.country FROM `tabAddress` a
 		JOIN `tabDynamic Link` dl ON dl.parent = a.name
 		WHERE dl.link_doctype = 'Contact' AND dl.link_name = %s AND (a.country IS NOT NULL AND a.country != '')
 		ORDER BY a.creation desc LIMIT 1
-	""", contact_name)
+	""",
+		contact_name,
+	)
 	if country_res and country_res[0][0]:
 		return country_res[0][0]
 
 	# 3. Address linked to Organization
 	if org_name:
-		country_res = frappe.db.sql("""
+		country_res = frappe.db.sql(
+			"""
 			SELECT a.country FROM `tabAddress` a
 			JOIN `tabDynamic Link` dl ON dl.parent = a.name
 			WHERE dl.link_doctype = 'CRM Organization' AND dl.link_name = %s AND (a.country IS NOT NULL AND a.country != '')
 			ORDER BY a.creation desc LIMIT 1
-		""", org_name)
+		""",
+			org_name,
+		)
 		if country_res and country_res[0][0]:
 			return country_res[0][0]
 
@@ -276,7 +282,7 @@ def is_admin_user(user: str | None = None) -> bool:
 @sales_user_only
 def get_daily_allocation_summary(date: str | None = None) -> dict[str, Any]:
 	"""Return daily allocation summary counts for a given date.
-	
+
 	Admins receive aggregate numbers across all active users plus a per-user breakdown.
 	Standard users receive ONLY their own counts for that date.
 	"""
@@ -342,10 +348,14 @@ def get_daily_allocation_summary(date: str | None = None) -> dict[str, Any]:
 		}
 
 	# Pre-fetch user full names for any unlisted assigned users
-	missing_users = {a.assigned_to for a in all_allocations if a.assigned_to and a.assigned_to not in user_stats}
+	missing_users = {
+		a.assigned_to for a in all_allocations if a.assigned_to and a.assigned_to not in user_stats
+	}
 	extra_name_map = {}
 	if missing_users:
-		extra_users = frappe.get_all("User", filters={"name": ["in", list(missing_users)]}, fields=["name", "full_name"])
+		extra_users = frappe.get_all(
+			"User", filters={"name": ["in", list(missing_users)]}, fields=["name", "full_name"]
+		)
 		extra_name_map = {u.name: u.full_name or u.name for u in extra_users}
 
 	total_tasks = len(all_allocations)
@@ -441,7 +451,7 @@ def get_allocated_tasks(
 	with_counts: bool | int | None = None,
 ) -> list[dict[str, Any]] | dict[str, Any]:
 	"""Return task details with server-side pagination and status count aggregation.
-	
+
 	Standard users are strictly restricted to their own tasks.
 	Admin users can inspect any user's tasks or all tasks for the given date.
 	"""
@@ -484,12 +494,16 @@ def get_allocated_tasks(
 		"Not Interested": 0,
 	}
 
-	st_rows = frappe.db.sql(f"""
+	st_rows = frappe.db.sql(
+		f"""
 		SELECT da.status, COUNT(*) as cnt
 		FROM `tabCRM Daily Allocation` da
 		WHERE {base_where_sql}
 		GROUP BY da.status
-	""", params, as_dict=True)
+	""",
+		params,
+		as_dict=True,
+	)
 
 	for sr in st_rows:
 		raw_st = sr.status or "To Do"
@@ -535,12 +549,16 @@ def get_allocated_tasks(
 	full_where_sql = " AND ".join(where_clauses)
 
 	# Total count query for current filters
-	count_res = frappe.db.sql(f"""
+	count_res = frappe.db.sql(
+		f"""
 		SELECT COUNT(*) as total
 		FROM `tabCRM Daily Allocation` da
 		LEFT JOIN `tabContact` c ON c.name = da.contact
 		WHERE {full_where_sql}
-	""", params, as_dict=True)
+	""",
+		params,
+		as_dict=True,
+	)
 	total_count = count_res[0].total if count_res else 0
 
 	# Limit / Offset clause
@@ -550,7 +568,8 @@ def get_allocated_tasks(
 		offset_val = int(eff_offset or 0)
 		limit_clause = f"LIMIT {limit_val} OFFSET {offset_val}"
 
-	query = frappe.db.sql(f"""
+	query = frappe.db.sql(
+		f"""
 		SELECT
 			da.name,
 			da.assigned_to,
@@ -579,13 +598,20 @@ def get_allocated_tasks(
 		WHERE {full_where_sql}
 		ORDER BY da.modified DESC, da.creation DESC
 		{limit_clause}
-	""", params, as_dict=True)
+	""",
+		params,
+		as_dict=True,
+	)
 
 	# Batch cache user names
-	all_user_ids = {row.assigned_to for row in query if row.assigned_to} | {row.allocated_by for row in query if row.allocated_by}
+	all_user_ids = {row.assigned_to for row in query if row.assigned_to} | {
+		row.allocated_by for row in query if row.allocated_by
+	}
 	user_names = {}
 	if all_user_ids:
-		u_records = frappe.get_all("User", filters={"name": ["in", list(all_user_ids)]}, fields=["name", "full_name"])
+		u_records = frappe.get_all(
+			"User", filters={"name": ["in", list(all_user_ids)]}, fields=["name", "full_name"]
+		)
 		for u in u_records:
 			user_names[u.name] = u.full_name or u.name
 
@@ -604,13 +630,17 @@ def get_allocated_tasks(
 			addr_params["orgs"] = tuple(orgs_needing_country)
 		if conditions:
 			where_addr_sql = " OR ".join(conditions)
-			addr_rows = frappe.db.sql(f"""
+			addr_rows = frappe.db.sql(
+				f"""
 				SELECT dl.link_doctype, dl.link_name, a.country
 				FROM `tabAddress` a
 				JOIN `tabDynamic Link` dl ON dl.parent = a.name
 				WHERE ({where_addr_sql}) AND (a.country IS NOT NULL AND a.country != '')
 				ORDER BY a.creation DESC
-			""", addr_params, as_dict=True)
+			""",
+				addr_params,
+				as_dict=True,
+			)
 			for ar in addr_rows:
 				k = (ar.link_doctype, ar.link_name)
 				if k not in batched_countries:
@@ -625,7 +655,9 @@ def get_allocated_tasks(
 		# Country and Timezone resolution
 		c_val = row.get("country") or row.get("custom_country")
 		if not c_val:
-			c_val = batched_countries.get(("Contact", row.contact)) or batched_countries.get(("CRM Organization", row.organization))
+			c_val = batched_countries.get(("Contact", row.contact)) or batched_countries.get(
+				("CRM Organization", row.organization)
+			)
 		display_country = c_val or "Not Available"
 
 		tz_val = row.get("timezone") or row.get("custom_timezone")
@@ -646,32 +678,34 @@ def get_allocated_tasks(
 		elif st_val == "Completed" or st_val not in VALID_STATUSES:
 			st_val = "To Do"
 
-		results.append({
-			"name": str(row.name),
-			"contact": row.contact,
-			"contact_name": row.contact_name or row.contact,
-			"prospect_name": row.contact_name or row.contact,
-			"organization": row.organization or row.contact_company or "",
-			"designation": designation,
-			"email": row.email or "",
-			"mobile_no": row.mobile_no or "",
-			"country": display_country,
-			"timezone": display_timezone,
-			"raw_timezone": iana_tz or tz_val or "",
-			"iana_timezone": iana_tz or "",
-			"allocation_date": str(row.allocation_date),
-			"assigned_to": row.assigned_to,
-			"assigned_to_name": user_names.get(assigned_id, assigned_id or ""),
-			"allocated_by": row.allocated_by,
-			"allocated_by_name": user_names.get(alloc_by_id, alloc_by_id or ""),
-			"status": st_val,
-			"notes": row.notes or "",
-			"follow_up_date": str(row.follow_up_date) if row.follow_up_date else "",
-			"creation": str(row.contact_creation or row.creation),
-			"task_creation": str(row.creation),
-			"modified": str(row.modified),
-			"contact_modified": str(row.contact_modified or row.modified),
-		})
+		results.append(
+			{
+				"name": str(row.name),
+				"contact": row.contact,
+				"contact_name": row.contact_name or row.contact,
+				"prospect_name": row.contact_name or row.contact,
+				"organization": row.organization or row.contact_company or "",
+				"designation": designation,
+				"email": row.email or "",
+				"mobile_no": row.mobile_no or "",
+				"country": display_country,
+				"timezone": display_timezone,
+				"raw_timezone": iana_tz or tz_val or "",
+				"iana_timezone": iana_tz or "",
+				"allocation_date": str(row.allocation_date),
+				"assigned_to": row.assigned_to,
+				"assigned_to_name": user_names.get(assigned_id, assigned_id or ""),
+				"allocated_by": row.allocated_by,
+				"allocated_by_name": user_names.get(alloc_by_id, alloc_by_id or ""),
+				"status": st_val,
+				"notes": row.notes or "",
+				"follow_up_date": str(row.follow_up_date) if row.follow_up_date else "",
+				"creation": str(row.contact_creation or row.creation),
+				"task_creation": str(row.creation),
+				"modified": str(row.modified),
+				"contact_modified": str(row.contact_modified or row.modified),
+			}
+		)
 
 	if return_dict:
 		return {
@@ -713,15 +747,9 @@ def sync_contact_daily_allocation(
 		or contact_name
 	)
 	c_email = (
-		contact_doc.email_id
-		or (contact_doc.email_ids[0].email_id if contact_doc.email_ids else "")
-		or ""
+		contact_doc.email_id or (contact_doc.email_ids[0].email_id if contact_doc.email_ids else "") or ""
 	)
-	c_phone = (
-		contact_doc.mobile_no
-		or (contact_doc.phone_nos[0].phone if contact_doc.phone_nos else "")
-		or ""
-	)
+	c_phone = contact_doc.mobile_no or (contact_doc.phone_nos[0].phone if contact_doc.phone_nos else "") or ""
 
 	# Organization resolution
 	org_name = contact_doc.company_name or ""
@@ -802,16 +830,17 @@ def sync_contact_daily_allocation(
 		pass
 
 	# 4. Publish realtime event for automatic UI update without browser refresh
-	try:
-		payload = {
-			"user": assigned_to,
-			"contact": contact_name,
-			"allocation_date": str(alloc_date),
-			"task_id": alloc_doc.name,
-		}
-		frappe.publish_realtime("crm_tasks_updated", payload, after_commit=True)
-	except Exception:
-		pass
+	if not getattr(frappe.flags, "in_bulk_assign", False):
+		try:
+			payload = {
+				"user": assigned_to,
+				"contact": contact_name,
+				"allocation_date": str(alloc_date),
+				"task_id": alloc_doc.name,
+			}
+			frappe.publish_realtime("crm_tasks_updated", payload, after_commit=True)
+		except Exception:
+			pass
 
 	return alloc_doc
 
@@ -894,7 +923,7 @@ def allocate_prospects(
 	force: bool | int = False,
 ) -> dict[str, Any]:
 	"""Assign prospects/contacts to a user for a given date.
-	
+
 	Only Admins can perform allocations. Duplicate allocation for the same user
 	on the same date is prevented unless force=True.
 	"""
@@ -953,15 +982,17 @@ def allocate_prospects(
 		)
 		sync_contact_assignment_to_user(c_id, assigned_to)
 
-		allocated.append({
-			"name": alloc_doc.name,
-			"contact": c_id,
-			"contact_name": alloc_doc.contact_name,
-			"country": alloc_doc.country or "Not Available",
-			"timezone": format_timezone_label(alloc_doc.timezone, alloc_doc.country),
-			"assigned_to": assigned_to,
-			"allocation_date": str(alloc_date),
-		})
+		allocated.append(
+			{
+				"name": alloc_doc.name,
+				"contact": c_id,
+				"contact_name": alloc_doc.contact_name,
+				"country": alloc_doc.country or "Not Available",
+				"timezone": format_timezone_label(alloc_doc.timezone, alloc_doc.country),
+				"assigned_to": assigned_to,
+				"allocation_date": str(alloc_date),
+			}
+		)
 
 	frappe.db.commit()
 
@@ -988,7 +1019,7 @@ def update_task_status(
 	follow_up_date: str | None = None,
 ) -> dict[str, Any]:
 	"""Update task status and notes.
-	
+
 	Users can update only their own tasks.
 	Users cannot alter assigned_to or allocation_date.
 	"""
@@ -1000,7 +1031,9 @@ def update_task_status(
 	is_admin = is_admin_user(current_user)
 
 	if not is_admin and doc.assigned_to != current_user:
-		frappe.throw(_("Permission denied. You can only update your own assigned tasks."), frappe.PermissionError)
+		frappe.throw(
+			_("Permission denied. You can only update your own assigned tasks."), frappe.PermissionError
+		)
 
 	allowed_statuses = set(VALID_STATUSES) | set(LEGACY_STATUSES)
 	if status not in allowed_statuses:
@@ -1065,7 +1098,12 @@ def reassign_task(
 	except Exception:
 		pass
 
-	return {"success": True, "name": doc.name, "assigned_to": doc.assigned_to, "allocation_date": str(doc.allocation_date)}
+	return {
+		"success": True,
+		"name": doc.name,
+		"assigned_to": doc.assigned_to,
+		"allocation_date": str(doc.allocation_date),
+	}
 
 
 @frappe.whitelist()
@@ -1082,6 +1120,7 @@ def delete_allocation(task_name: str | int) -> dict[str, Any]:
 	frappe.delete_doc("CRM Daily Allocation", task_name, force=True, ignore_permissions=True)
 	if contact_name and frappe.db.exists("Contact", contact_name):
 		from frappe.desk.form import assign_to
+
 		try:
 			assign_to.clear("Contact", contact_name, ignore_permissions=True)
 		except Exception:
@@ -1105,7 +1144,7 @@ def get_available_contacts(
 	assigned_to: str | None = None,
 ) -> list[dict[str, Any]]:
 	"""Return real CRM contacts/prospects available for allocation (Admin only).
-	
+
 	Filters out system user contacts, dropped contacts, and provides allocation status.
 	"""
 	if not is_admin_user():
@@ -1122,14 +1161,17 @@ def get_available_contacts(
 	allocated_map = {row.contact: row.assigned_to for row in allocated_query}
 
 	# Query contacts (exclude internal system user contacts and dropped contacts)
-	contacts = frappe.db.sql("""
+	contacts = frappe.db.sql(
+		"""
 		SELECT name, first_name, last_name, full_name, company_name, email_id, mobile_no, user
 		FROM `tabContact`
 		WHERE (custom_is_dropped = 0 OR custom_is_dropped IS NULL)
 		  AND (user IS NULL OR user = '')
 		ORDER BY creation desc
 		LIMIT 200
-	""", as_dict=True)
+	""",
+		as_dict=True,
+	)
 
 	results = []
 	search_lower = search.lower().strip() if search else None
@@ -1154,17 +1196,19 @@ def get_available_contacts(
 			frappe.db.get_value("User", allocated_user, "full_name") if allocated_user else None
 		)
 
-		results.append({
-			"name": c.name,
-			"full_name": full_name,
-			"organization": c.company_name or "",
-			"email": c.email_id or "",
-			"mobile_no": c.mobile_no or "",
-			"is_allocated": bool(allocated_user),
-			"allocated_to": allocated_user,
-			"allocated_to_name": allocated_user_name,
-			"is_allocated_to_target": (allocated_user == assigned_to) if assigned_to else False,
-		})
+		results.append(
+			{
+				"name": c.name,
+				"full_name": full_name,
+				"organization": c.company_name or "",
+				"email": c.email_id or "",
+				"mobile_no": c.mobile_no or "",
+				"is_allocated": bool(allocated_user),
+				"allocated_to": allocated_user,
+				"allocated_to_name": allocated_user_name,
+				"is_allocated_to_target": (allocated_user == assigned_to) if assigned_to else False,
+			}
+		)
 
 	return results
 
@@ -1193,12 +1237,14 @@ def get_assignable_users() -> list[dict[str, Any]]:
 	# Clean & ensure non-null full names
 	result = []
 	for u in users:
-		result.append({
-			"name": u.name,
-			"full_name": u.full_name or u.name.split("@")[0],
-			"email": u.email or u.name,
-			"user_image": u.user_image,
-		})
+		result.append(
+			{
+				"name": u.name,
+				"full_name": u.full_name or u.name.split("@")[0],
+				"email": u.email or u.name,
+				"user_image": u.user_image,
+			}
+		)
 
 	return result
 
@@ -1206,6 +1252,7 @@ def get_assignable_users() -> list[dict[str, Any]]:
 # ==============================================================================
 # PROSPECT & LEAD LINKING HELPERS
 # ==============================================================================
+
 
 def resolve_lead_for_contact(contact_name: str) -> str | None:
 	"""Retrieve or locate the corresponding CRM Lead name for a given Contact."""
@@ -1235,7 +1282,9 @@ def resolve_lead_for_contact(contact_name: str) -> str | None:
 		phones.extend([p.phone for p in c_doc.phone_nos if p.phone])
 	for ph in phones:
 		if ph:
-			lead_name = frappe.db.get_value("CRM Lead", {"mobile_no": ph}, "name") or frappe.db.get_value("CRM Lead", {"phone": ph}, "name")
+			lead_name = frappe.db.get_value("CRM Lead", {"mobile_no": ph}, "name") or frappe.db.get_value(
+				"CRM Lead", {"phone": ph}, "name"
+			)
 			if lead_name:
 				return lead_name
 
@@ -1258,6 +1307,7 @@ def resolve_lead_for_contact(contact_name: str) -> str | None:
 # ==============================================================================
 # AUTOMATIC WORKFLOW: TO DO -> IN PROGRESS ON OUTGOING EMAIL / COMPLETED CALL
 # ==============================================================================
+
 
 def check_and_advance_task_to_in_progress(
 	contact: str | None = None,
@@ -1293,12 +1343,16 @@ def check_and_advance_task_to_in_progress(
 			phone = lead_doc.mobile_no
 
 	if email:
-		c_by_email = frappe.db.get_value("Contact Email", {"email_id": email}, "parent") or frappe.db.get_value("Contact", {"email_id": email}, "name")
+		c_by_email = frappe.db.get_value(
+			"Contact Email", {"email_id": email}, "parent"
+		) or frappe.db.get_value("Contact", {"email_id": email}, "name")
 		if c_by_email:
 			contact_names.add(c_by_email)
 
 	if phone:
-		c_by_phone = frappe.db.get_value("Contact Phone", {"phone": phone}, "parent") or frappe.db.get_value("Contact", {"mobile_no": phone}, "name")
+		c_by_phone = frappe.db.get_value("Contact Phone", {"phone": phone}, "parent") or frappe.db.get_value(
+			"Contact", {"mobile_no": phone}, "name"
+		)
 		if c_by_phone:
 			contact_names.add(c_by_phone)
 
@@ -1358,7 +1412,9 @@ def change_prospect_status(
 	Unqualified, Junk), NOT the My Task workflow status.
 	"""
 	if status not in PROSPECT_LEAD_STATUSES:
-		frappe.throw(_("Invalid CRM Lead Status '{0}'. Allowed: {1}").format(status, ", ".join(PROSPECT_LEAD_STATUSES)))
+		frappe.throw(
+			_("Invalid CRM Lead Status '{0}'. Allowed: {1}").format(status, ", ".join(PROSPECT_LEAD_STATUSES))
+		)
 
 	if isinstance(names, str):
 		try:
@@ -1381,7 +1437,9 @@ def change_prospect_status(
 		elif doctype == "Contact":
 			lead_name = resolve_lead_for_contact(name)
 		elif doctype == "CRM Daily Allocation":
-			task_doc = frappe.db.get_value("CRM Daily Allocation", name, ["contact", "email", "mobile_no"], as_dict=True)
+			task_doc = frappe.db.get_value(
+				"CRM Daily Allocation", name, ["contact", "email", "mobile_no"], as_dict=True
+			)
 			if task_doc:
 				lead_name = resolve_lead_for_contact(task_doc.contact)
 				if not lead_name and task_doc.email:
@@ -1399,7 +1457,9 @@ def change_prospect_status(
 
 				if status_type == "Lost" and not lead_doc.lost_reason:
 					# Default lost reason so validation passes
-					default_reason = frappe.db.get_value("CRM Lost Reason", {"name": "Poor Fit"}, "name") or frappe.db.get_value("CRM Lost Reason", {}, "name")
+					default_reason = frappe.db.get_value(
+						"CRM Lost Reason", {"name": "Poor Fit"}, "name"
+					) or frappe.db.get_value("CRM Lost Reason", {}, "name")
 					if default_reason:
 						lead_doc.lost_reason = default_reason
 				elif status_type != "Lost":
@@ -1410,7 +1470,7 @@ def change_prospect_status(
 				lead_doc.save()
 				updated += 1
 			except Exception as e:
-				errors.append(f"{name}: {str(e)}")
+				errors.append(f"{name}: {e!s}")
 		else:
 			skipped += 1
 			errors.append(f"{name}: No linked CRM Lead record found")
@@ -1481,14 +1541,18 @@ def bulk_convert_to_deal(
 
 		if lead_name and frappe.db.exists("CRM Lead", lead_name):
 			try:
-				deal_doc = convert_to_deal(lead=lead_name, existing_contact=contact_name, if_converted="Create")
-				converted.append({
-					"item": item,
-					"lead": lead_name,
-					"deal": getattr(deal_doc, "name", str(deal_doc)),
-				})
+				deal_doc = convert_to_deal(
+					lead=lead_name, existing_contact=contact_name, if_converted="Create"
+				)
+				converted.append(
+					{
+						"item": item,
+						"lead": lead_name,
+						"deal": getattr(deal_doc, "name", str(deal_doc)),
+					}
+				)
 			except Exception as e:
-				errors.append(f"{item}: {str(e)}")
+				errors.append(f"{item}: {e!s}")
 		else:
 			errors.append(f"{item}: Unable to identify or create Lead for conversion")
 
@@ -1546,7 +1610,11 @@ def bulk_reassign_tasks(
 	except Exception:
 		pass
 
-	return {"success": True, "updated": updated, "message": _("Reassigned {0} task(s) to {1}.").format(updated, new_user)}
+	return {
+		"success": True,
+		"updated": updated,
+		"message": _("Reassigned {0} task(s) to {1}.").format(updated, new_user),
+	}
 
 
 @frappe.whitelist()
@@ -1569,6 +1637,7 @@ def bulk_clear_task_assignments(tasks: Any) -> dict[str, Any]:
 			frappe.delete_doc("CRM Daily Allocation", t_id, force=True, ignore_permissions=True)
 			if contact_name and frappe.db.exists("Contact", contact_name):
 				from frappe.desk.form import assign_to
+
 				try:
 					assign_to.clear("Contact", contact_name, ignore_permissions=True)
 				except Exception:
@@ -1582,7 +1651,11 @@ def bulk_clear_task_assignments(tasks: Any) -> dict[str, Any]:
 	except Exception:
 		pass
 
-	return {"success": True, "cleared": cleared, "message": _("Cleared assignment for {0} task(s).").format(cleared)}
+	return {
+		"success": True,
+		"cleared": cleared,
+		"message": _("Cleared assignment for {0} task(s).").format(cleared),
+	}
 
 
 @frappe.whitelist()
@@ -1590,6 +1663,7 @@ def bulk_clear_task_assignments(tasks: Any) -> dict[str, Any]:
 def bulk_delete_tasks(tasks: Any) -> dict[str, Any]:
 	"""Delete selected task allocations (Admin only)."""
 	from crm.api.security import is_admin_only
+
 	if not is_admin_only():
 		frappe.throw(_("Permission denied. Only Administrator can delete tasks."), frappe.PermissionError)
 
@@ -1606,6 +1680,7 @@ def bulk_delete_tasks(tasks: Any) -> dict[str, Any]:
 			frappe.delete_doc("CRM Daily Allocation", t_id, force=True, ignore_permissions=True)
 			if contact_name and frappe.db.exists("Contact", contact_name):
 				from frappe.desk.form import assign_to
+
 				try:
 					assign_to.clear("Contact", contact_name, ignore_permissions=True)
 				except Exception:
@@ -1639,11 +1714,17 @@ def get_task_for_contact(contact: str, task_name: str | None = None) -> dict[str
 
 			tz_val = task.timezone
 			if not tz_val or tz_val in ("Not Available", "—"):
-				c_tz = frappe.db.get_value("Contact", task.contact, "custom_timezone") if task.contact else None
+				c_tz = (
+					frappe.db.get_value("Contact", task.contact, "custom_timezone") if task.contact else None
+				)
 				if c_tz and str(c_tz).strip() and str(c_tz).strip() not in ("Not Available", "—"):
 					tz_val = str(c_tz).strip()
 				else:
-					tz_val = get_timezone_for_country(display_country) if (display_country and display_country != "Not Available") else "Not Available"
+					tz_val = (
+						get_timezone_for_country(display_country)
+						if (display_country and display_country != "Not Available")
+						else "Not Available"
+					)
 			display_timezone = format_timezone_label(tz_val, display_country)
 
 			iana_tz = tz_val if is_valid_iana(tz_val) else ""
@@ -1659,9 +1740,11 @@ def get_task_for_contact(contact: str, task_name: str | None = None) -> dict[str
 				"organization": task.organization or "",
 				"status": task.status or "To Do",
 				"assigned_to": task.assigned_to,
-				"assigned_to_name": frappe.db.get_value("User", task.assigned_to, "full_name") or task.assigned_to,
+				"assigned_to_name": frappe.db.get_value("User", task.assigned_to, "full_name")
+				or task.assigned_to,
 				"allocated_by": task.allocated_by,
-				"allocated_by_name": frappe.db.get_value("User", task.allocated_by, "full_name") or task.allocated_by,
+				"allocated_by_name": frappe.db.get_value("User", task.allocated_by, "full_name")
+				or task.allocated_by,
 				"allocation_date": str(task.allocation_date),
 				"notes": task.notes or "",
 				"follow_up_date": str(task.follow_up_date) if task.follow_up_date else "",
@@ -1679,9 +1762,18 @@ def get_task_for_contact(contact: str, task_name: str | None = None) -> dict[str
 		"CRM Daily Allocation",
 		filters=filters,
 		fields=[
-			"name", "contact", "contact_name", "organization", "status",
-			"assigned_to", "allocated_by", "allocation_date", "notes", "follow_up_date",
-			"country", "timezone",
+			"name",
+			"contact",
+			"contact_name",
+			"organization",
+			"status",
+			"assigned_to",
+			"allocated_by",
+			"allocation_date",
+			"notes",
+			"follow_up_date",
+			"country",
+			"timezone",
 		],
 		order_by="allocation_date desc, creation desc",
 		limit=1,
@@ -1699,7 +1791,11 @@ def get_task_for_contact(contact: str, task_name: str | None = None) -> dict[str
 			if c_tz and str(c_tz).strip() and str(c_tz).strip() not in ("Not Available", "—"):
 				tz_val = str(c_tz).strip()
 			else:
-				tz_val = get_timezone_for_country(display_country) if (display_country and display_country != "Not Available") else "Not Available"
+				tz_val = (
+					get_timezone_for_country(display_country)
+					if (display_country and display_country != "Not Available")
+					else "Not Available"
+				)
 		display_timezone = format_timezone_label(tz_val, display_country)
 
 		iana_tz = tz_val if is_valid_iana(tz_val) else ""
@@ -1734,6 +1830,7 @@ def get_task_for_contact(contact: str, task_name: str | None = None) -> dict[str
 def get_email_templates(search: str | None = None) -> list[dict[str, Any]]:
 	"""Fetch enabled email templates for composer selection."""
 	import re
+
 	filters = {"enabled": 1}
 	templates = frappe.get_all(
 		"Email Template",
@@ -1759,12 +1856,14 @@ def get_email_templates(search: str | None = None) -> list[dict[str, Any]]:
 			):
 				continue
 
-		results.append({
-			"name": t.name,
-			"subject": subj,
-			"preview": clean_preview,
-			"response": body,
-		})
+		results.append(
+			{
+				"name": t.name,
+				"subject": subj,
+				"preview": clean_preview,
+				"response": body,
+			}
+		)
 
 	return results
 
@@ -1778,6 +1877,7 @@ def is_branded_template(html: str) -> bool:
 def get_clean_user_signature(user_email: str | None = None) -> str:
 	"""Retrieve sender's configured HTML signature, safely isolating the signature table and removing raw HTML, code blocks, or comments."""
 	import html
+
 	from bs4 import BeautifulSoup
 
 	if not user_email:
@@ -1839,7 +1939,10 @@ def get_clean_user_signature(user_email: str | None = None) -> str:
 		return f"{style_tag}{table_str}".strip()
 
 	# Plain text signature without tables
-	if not any(token in extracted.lower() for token in ["<table", "&lt;table", "<div class=\"ql-code-block\"", "<!doctype"]):
+	if not any(
+		token in extracted.lower()
+		for token in ["<table", "&lt;table", '<div class="ql-code-block"', "<!doctype"]
+	):
 		clean_text = sig_soup.get_text().strip()
 		if clean_text:
 			return f"<p>{clean_text.replace(chr(10), '<br>')}</p>"
@@ -1889,18 +1992,28 @@ def clean_outgoing_communication(doc, method=None):
 	"""
 	if getattr(doc, "sent_or_received", "") == "Sent":
 		is_crm_doc = getattr(doc, "reference_doctype", "") in [
-			"Contact", "CRM Lead", "CRM Organization", "CRM Deal", "CRM Daily Allocation"
+			"Contact",
+			"CRM Lead",
+			"CRM Organization",
+			"CRM Deal",
+			"CRM Daily Allocation",
 		]
 		has_banner = doc.content and (
-			"SMRIKAAM TECHNOLOGIES" in doc.content or "signature-shell" in doc.content or "#050505" in doc.content
+			"SMRIKAAM TECHNOLOGIES" in doc.content
+			or "signature-shell" in doc.content
+			or "#050505" in doc.content
 		)
 		if is_crm_doc or has_banner:
 			doc.flags.skip_add_signature = True
 
 		if doc.content and ("ql-code-block" in doc.content or "ql-code-block-container" in doc.content):
 			from bs4 import BeautifulSoup
+
 			soup = BeautifulSoup(doc.content, "html.parser")
-			for tag in soup.find_all(["pre", "div"], class_=lambda c: c and ("ql-code-block" in c or "ql-code-block-container" in c)):
+			for tag in soup.find_all(
+				["pre", "div"],
+				class_=lambda c: c and ("ql-code-block" in c or "ql-code-block-container" in c),
+			):
 				tag.decompose()
 			for sig_p in soup.find_all("p", class_="signature"):
 				if not sig_p.get_text().strip() or not sig_p.find_all("table"):
@@ -1939,11 +2052,14 @@ def wrap_in_branded_template(body_html: str, template_name: str = "Demo") -> str
 def render_email_template(template_name: str, contact: str | None = None) -> dict[str, Any]:
 	"""Render email template with personalization variables for the given contact/prospect."""
 	import re
+
 	if not frappe.db.exists("Email Template", template_name):
 		frappe.throw(_("Email Template '{0}' not found.").format(template_name), frappe.DoesNotExistError)
 
 	template = frappe.get_doc("Email Template", template_name)
-	contact_doc = frappe.get_doc("Contact", contact) if (contact and frappe.db.exists("Contact", contact)) else None
+	contact_doc = (
+		frappe.get_doc("Contact", contact) if (contact and frappe.db.exists("Contact", contact)) else None
+	)
 
 	if contact_doc:
 		doc_dict = contact_doc.as_dict()
@@ -2054,7 +2170,10 @@ def render_email_preview(
 ) -> dict[str, Any]:
 	"""Render custom or edited email content and subject with contact or sample personalization."""
 	import re
-	contact_doc = frappe.get_doc("Contact", contact) if (contact and frappe.db.exists("Contact", contact)) else None
+
+	contact_doc = (
+		frappe.get_doc("Contact", contact) if (contact and frappe.db.exists("Contact", contact)) else None
+	)
 
 	if contact_doc:
 		doc_dict = contact_doc.as_dict()
@@ -2106,7 +2225,11 @@ def render_email_preview(
 		rendered_subject = subject or ""
 
 	# Check if branded wrapping should be applied
-	should_wrap = bool(is_branded) or (template_name and is_branded_template(template_name)) or (template_name == "Demo")
+	should_wrap = (
+		bool(is_branded)
+		or (template_name and is_branded_template(template_name))
+		or (template_name == "Demo")
+	)
 	target_content = content or ""
 	if should_wrap and not ("<!doctype html" in target_content.lower() or "<html" in target_content.lower()):
 		target_content = wrap_in_branded_template(target_content, template_name or "Demo")
@@ -2158,7 +2281,9 @@ def send_task_email(
 	if task_name and frappe.db.exists("CRM Daily Allocation", task_name):
 		task_doc = frappe.get_doc("CRM Daily Allocation", task_name)
 		if not is_admin and task_doc.assigned_to != current_user:
-			frappe.throw(_("Permission denied. You can only send emails for your own tasks."), frappe.PermissionError)
+			frappe.throw(
+				_("Permission denied. You can only send emails for your own tasks."), frappe.PermissionError
+			)
 		contact_name = task_doc.contact
 	elif contact:
 		# Locate active task for current user or admin
@@ -2195,7 +2320,11 @@ def send_task_email(
 	comm.bcc = bcc or ""
 
 	# Personalize subject & content if variables exist
-	recip_doc = frappe.get_doc("Contact", contact_name).as_dict() if contact_name and frappe.db.exists("Contact", contact_name) else {}
+	recip_doc = (
+		frappe.get_doc("Contact", contact_name).as_dict()
+		if contact_name and frappe.db.exists("Contact", contact_name)
+		else {}
+	)
 	r_first_name = recip_doc.get("first_name") or (recip_doc.get("full_name") or "").split(" ")[0] or ""
 	r_last_name = recip_doc.get("last_name") or ""
 	r_full_name = recip_doc.get("full_name") or f"{r_first_name} {r_last_name}".strip() or "there"
@@ -2221,7 +2350,11 @@ def send_task_email(
 	}
 	final_subject = subject or ""
 	final_content = content or ""
-	should_wrap = bool(is_branded) or (template_name and is_branded_template(template_name)) or (template_name == "Demo")
+	should_wrap = (
+		bool(is_branded)
+		or (template_name and is_branded_template(template_name))
+		or (template_name == "Demo")
+	)
 	if should_wrap and not ("<!doctype html" in final_content.lower() or "<html" in final_content.lower()):
 		final_content = wrap_in_branded_template(final_content, template_name or "Demo")
 
@@ -2256,18 +2389,30 @@ def send_task_email(
 				attachments = [a.strip() for a in attachments.split(",") if a.strip()]
 		if isinstance(attachments, list):
 			for att in attachments:
-				file_url = att.get("file_url") if isinstance(att, dict) else (att if isinstance(att, str) and "/" in att else None)
-				file_name_candidate = att.get("name") if isinstance(att, dict) else (att if isinstance(att, str) and "/" not in att else None)
+				file_url = (
+					att.get("file_url")
+					if isinstance(att, dict)
+					else (att if isinstance(att, str) and "/" in att else None)
+				)
+				file_name_candidate = (
+					att.get("name")
+					if isinstance(att, dict)
+					else (att if isinstance(att, str) and "/" not in att else None)
+				)
 				file_name = None
 				if file_url:
 					file_name = frappe.db.get_value("File", {"file_url": file_url}, "name")
 				if not file_name and file_name_candidate and frappe.db.exists("File", file_name_candidate):
 					file_name = file_name_candidate
 				if file_name:
-					frappe.db.set_value("File", file_name, {
-						"attached_to_doctype": "Communication",
-						"attached_to_name": comm.name,
-					})
+					frappe.db.set_value(
+						"File",
+						file_name,
+						{
+							"attached_to_doctype": "Communication",
+							"attached_to_name": comm.name,
+						},
+					)
 					has_attachments = True
 	if has_attachments:
 		comm.db_set("has_attachment", 1)
@@ -2276,7 +2421,9 @@ def send_task_email(
 	outgoing_account = comm.get_outgoing_email_account()
 	if not outgoing_account:
 		frappe.throw(
-			_("No outgoing Email Account found for {0}. Please configure an outgoing Email Account in Settings > Email Account.").format(user_email),
+			_(
+				"No outgoing Email Account found for {0}. Please configure an outgoing Email Account in Settings > Email Account."
+			).format(user_email),
 			frappe.OutgoingEmailError,
 		)
 
@@ -2319,7 +2466,9 @@ def send_task_email(
 		"queue_status": queue_status,
 		"delivery_status": current_delivery_status,
 		"task_status": "In Progress",
-		"message": _("Email sent successfully") if current_delivery_status == "Sent" else _("Email queued successfully"),
+		"message": _("Email sent successfully")
+		if current_delivery_status == "Sent"
+		else _("Email queued successfully"),
 	}
 
 
@@ -2340,7 +2489,9 @@ def log_task_call(
 	task = frappe.get_doc("CRM Daily Allocation", task_name)
 	current_user = frappe.session.user
 	if not is_admin_user(current_user) and task.assigned_to != current_user:
-		frappe.throw(_("Permission denied. You can only log calls for your own tasks."), frappe.PermissionError)
+		frappe.throw(
+			_("Permission denied. You can only log calls for your own tasks."), frappe.PermissionError
+		)
 
 	phone_val = phone or task.mobile_no or "0000000000"
 
@@ -2432,6 +2583,302 @@ def bulk_update_tasks(
 	return {"success": True, "updated": updated, "message": _("Updated {0} task(s).").format(updated)}
 
 
+def _normalize_id_list(names: Any) -> list[str]:
+	if not names:
+		return []
+	if isinstance(names, str):
+		try:
+			parsed = frappe.parse_json(names)
+			if isinstance(parsed, (list, tuple)):
+				names = parsed
+			elif isinstance(parsed, str):
+				names = [n.strip() for n in parsed.split(",") if n.strip()]
+			else:
+				names = [names]
+		except Exception:
+			names = [n.strip() for n in names.split(",") if n.strip()]
+	elif isinstance(names, dict):
+		names = [names]
+
+	if not isinstance(names, (list, tuple)):
+		return []
+
+	clean: list[str] = []
+	for item in names:
+		val = item.get("name") or item.get("id") if isinstance(item, dict) else item
+		if val is not None:
+			s = str(val).strip()
+			if s:
+				clean.append(s)
+	return list(dict.fromkeys(clean))
+
+
+def _prefetch_bulk_email_recipients(doctype: str, batch_names: list[str]) -> dict[str, dict[str, Any]]:
+	"""Pre-fetch recipient metadata for a batch to eliminate N+1 queries."""
+	result: dict[str, dict[str, Any]] = {}
+	if not batch_names:
+		return result
+
+	if doctype == "CRM Lead":
+		leads = frappe.get_all(
+			"CRM Lead",
+			filters={"name": ["in", batch_names]},
+			fields=["name", "email", "first_name", "last_name", "lead_name", "organization", "mobile_no"],
+		)
+		for row in leads:
+			full = (
+				row.get("lead_name") or f"{row.get('first_name') or ''} {row.get('last_name') or ''}".strip()
+			)
+			result[row["name"]] = {
+				"email": (row.get("email") or "").strip(),
+				"contact_name": None,
+				"lead_name": row["name"],
+				"doc": {
+					**row,
+					"full_name": full,
+					"company_name": row.get("organization") or "",
+				},
+			}
+	elif doctype == "Contact":
+		contacts = frappe.get_all(
+			"Contact",
+			filters={"name": ["in", batch_names]},
+			fields=["name", "email_id", "first_name", "last_name", "full_name", "company_name", "mobile_no"],
+		)
+		child_emails = frappe.get_all(
+			"Contact Email",
+			filters={"parent": ["in", batch_names], "parenttype": "Contact"},
+			fields=["parent", "email_id", "is_primary"],
+			order_by="is_primary desc, idx asc",
+		)
+		fallback_email_map: dict[str, str] = {}
+		for ce in child_emails:
+			if ce.get("email_id") and ce["parent"] not in fallback_email_map:
+				fallback_email_map[ce["parent"]] = ce["email_id"].strip()
+
+		lead_rows = (
+			frappe.get_all(
+				"CRM Lead",
+				filters={"contact": ["in", batch_names]},
+				fields=["name", "contact"],
+			)
+			if frappe.get_meta("CRM Lead").has_field("contact")
+			else []
+		)
+		lead_map = {lr["contact"]: lr["name"] for lr in lead_rows if lr.get("contact")}
+
+		for row in contacts:
+			email = (row.get("email_id") or fallback_email_map.get(row["name"]) or "").strip()
+			result[row["name"]] = {
+				"email": email,
+				"contact_name": row["name"],
+				"lead_name": lead_map.get(row["name"]),
+				"doc": dict(row),
+			}
+	elif doctype == "CRM Daily Allocation":
+		allocs = frappe.get_all(
+			"CRM Daily Allocation",
+			filters={"name": ["in", batch_names]},
+			fields=["name", "contact", "email"],
+		)
+		contact_ids = [a["contact"] for a in allocs if a.get("contact")]
+		contact_map = _prefetch_bulk_email_recipients("Contact", contact_ids) if contact_ids else {}
+		for a in allocs:
+			c_info = contact_map.get(a.get("contact") or "", {})
+			result[a["name"]] = {
+				"email": (a.get("email") or c_info.get("email") or "").strip(),
+				"contact_name": a.get("contact"),
+				"lead_name": c_info.get("lead_name"),
+				"doc": c_info.get("doc") or {},
+			}
+	return result
+
+
+def _execute_bulk_email_job(
+	doctype: str,
+	names: list[str],
+	subject: str,
+	base_content: str,
+	user: str,
+	user_email: str,
+	user_fullname: str,
+	batch_size: int = 25,
+	job_token: str | None = None,
+) -> dict[str, Any]:
+	"""Execute bulk email creation & queuing in controlled batches with deduplication and error isolation."""
+	from frappe.utils import validate_email_address
+
+	batch_size = min(max(int(batch_size or 25), 1), 100)
+	total = len(names)
+	sent_count = 0
+	skipped_count = 0
+	failed_count = 0
+	errors: list[str] = []
+	seen_emails: set[str] = set()
+
+	def _update_progress(done: bool = False):
+		if not job_token:
+			return
+		payload = {
+			"job_token": job_token,
+			"owner": user,
+			"total": total,
+			"sent": sent_count,
+			"skipped": skipped_count,
+			"failed": failed_count,
+			"processed": sent_count + skipped_count + failed_count,
+			"done": done,
+			"errors": errors[:20],
+		}
+		frappe.cache.set_value(f"crm_bulk_email_status:{job_token}", payload, expires_in_sec=3600)
+		try:
+			event = "crm_bulk_email_complete" if done else "crm_bulk_email_progress"
+			frappe.publish_realtime(event, payload, user=user)
+		except Exception:
+			pass
+
+	_update_progress(done=False)
+
+	for start in range(0, total, batch_size):
+		batch = names[start : start + batch_size]
+		prefetched = _prefetch_bulk_email_recipients(doctype, batch)
+
+		for item in batch:
+			info = prefetched.get(item)
+			if not info:
+				skipped_count += 1
+				errors.append(f"{item}: Record not found")
+				continue
+
+			recip_email = (info.get("email") or "").strip()
+			if not recip_email or not validate_email_address(recip_email, throw=False):
+				skipped_count += 1
+				errors.append(f"{item}: Invalid or missing email address")
+				continue
+
+			email_key = recip_email.lower()
+			if email_key in seen_emails:
+				skipped_count += 1
+				continue
+			seen_emails.add(email_key)
+
+			contact_name = info.get("contact_name")
+			lead_name = info.get("lead_name")
+			recip_dict = dict(info.get("doc") or {})
+
+			r_first_name = (
+				recip_dict.get("first_name") or (recip_dict.get("full_name") or "").split(" ")[0] or ""
+			)
+			r_last_name = recip_dict.get("last_name") or ""
+			r_full_name = recip_dict.get("full_name") or f"{r_first_name} {r_last_name}".strip() or "there"
+			r_org_name = recip_dict.get("company_name") or recip_dict.get("organization") or ""
+
+			recip_dict["first_name"] = r_first_name
+			recip_dict["recipient_first_name"] = r_first_name or "there"
+			recip_dict["last_name"] = r_last_name
+			recip_dict["full_name"] = r_full_name
+			recip_dict["organization"] = r_org_name
+			recip_dict["prospect_name"] = r_full_name
+			recip_dict["company_name"] = r_org_name
+
+			recip_context = {
+				"doc": recip_dict,
+				"first_name": r_first_name,
+				"recipient_first_name": r_first_name or "there",
+				"last_name": r_last_name,
+				"full_name": r_full_name,
+				"organization": r_org_name,
+				"company_name": r_org_name,
+				"prospect_name": r_full_name,
+				"email": recip_email,
+				"mobile_no": recip_dict.get("mobile_no") or "",
+				"sender_name": user_fullname,
+				"sender_full_name": user_fullname,
+			}
+
+			try:
+				personalized_subject = frappe.render_template(subject, recip_context)
+				personalized_content = frappe.render_template(base_content, recip_context)
+			except Exception as render_err:
+				failed_count += 1
+				err_msg = f"{item}: Template rendering failed - {render_err}"
+				errors.append(err_msg)
+				frappe.log_error(title=f"Bulk Email Template Error ({item})", message=frappe.get_traceback())
+				continue
+
+			sp_name = f"bulk_email_{frappe.generate_hash(length=6)}"
+			try:
+				frappe.db.savepoint(sp_name)
+				comm = frappe.new_doc("Communication")
+				comm.communication_type = "Communication"
+				comm.communication_medium = "Email"
+				comm.sent_or_received = "Sent"
+				comm.sender = user_email
+				comm.sender_full_name = user_fullname
+				comm.recipients = recip_email
+				comm.subject = personalized_subject
+				comm.content = personalized_content
+				comm.reference_doctype = (
+					"Contact" if contact_name else ("CRM Lead" if lead_name else "Contact")
+				)
+				comm.reference_name = contact_name or lead_name or item
+				comm.delivery_status = "Sending"
+				comm.flags.ignore_permissions = True
+				comm.flags.skip_add_signature = True
+				comm.insert()
+
+				comm.send_email(now=False)
+				comm.set_delivery_status(commit=False)
+
+				check_and_advance_task_to_in_progress(
+					contact=contact_name,
+					lead=lead_name,
+					email=recip_email,
+				)
+				sent_count += 1
+			except Exception as e:
+				frappe.db.rollback(save_point=sp_name)
+				failed_count += 1
+				errors.append(f"{item}: {e}")
+				frappe.log_error(title=f"Bulk Email Send Error ({item})", message=frappe.get_traceback())
+
+		frappe.db.commit()
+		_update_progress(done=False)
+
+	_update_progress(done=True)
+	return {
+		"success": True,
+		"sent": sent_count,
+		"skipped": skipped_count,
+		"failed": failed_count,
+		"total": total,
+		"errors": errors,
+	}
+
+
+def _get_authorized_job_status(cache_key: str) -> dict[str, Any]:
+	data = frappe.cache.get_value(cache_key)
+	if not data or not isinstance(data, dict):
+		frappe.throw(_("Background job not found or expired."), frappe.DoesNotExistError)
+
+	owner = data.get("owner")
+	current_user = frappe.session.user
+	is_admin = current_user == "Administrator" or "System Manager" in frappe.get_roles(current_user)
+	if owner != current_user and not is_admin:
+		frappe.throw(_("Not permitted to access this background job status."), frappe.PermissionError)
+
+	return {k: v for k, v in data.items() if k != "owner"}
+
+
+@frappe.whitelist()
+@sales_user_only
+def get_bulk_email_status(job_token: str) -> dict[str, Any]:
+	"""Poll status of a background bulk email job (owner or System Manager/Administrator only)."""
+	if not job_token or not str(job_token).strip():
+		frappe.throw(_("Missing job token."), frappe.ValidationError)
+	return _get_authorized_job_status(f"crm_bulk_email_status:{str(job_token).strip()}")
+
+
 @frappe.whitelist()
 @sales_user_only
 def send_bulk_email(
@@ -2441,15 +2888,13 @@ def send_bulk_email(
 	content: str,
 	template_name: str | None = None,
 	is_branded: bool | int | str = False,
+	batch_size: int = 25,
+	run_sync: bool | int | str = False,
 ) -> dict[str, Any]:
-	"""Send bulk email to selected Contacts, Leads, or Tasks and advance To Do tasks to In Progress."""
-	if isinstance(names, str):
-		try:
-			names = json.loads(names)
-		except Exception:
-			names = [n.strip() for n in names.split(",") if n.strip()]
+	"""Send bulk email to selected Contacts, Leads, or Tasks using batch background processing."""
+	clean_names = _normalize_id_list(names)
 
-	if not names:
+	if not clean_names:
 		frappe.throw(_("Please select at least one recipient."))
 
 	if not subject or not content:
@@ -2460,267 +2905,302 @@ def send_bulk_email(
 	user_fullname = frappe.db.get_value("User", current_user, "full_name") or current_user
 
 	from frappe.email.doctype.email_account.email_account import EmailAccount
+
 	outgoing_acc = EmailAccount.find_outgoing(match_by_email=user_email, match_by_doctype="Contact")
 	if not outgoing_acc:
 		frappe.throw(
-			_("No outgoing Email Account found for {0}. Please configure an outgoing Email Account in Settings > Email Account.").format(user_email),
+			_(
+				"No outgoing Email Account found for {0}. Please configure an outgoing Email Account in Settings > Email Account."
+			).format(user_email),
 			frappe.OutgoingEmailError,
 		)
 
 	base_content = content or ""
-	should_wrap = bool(is_branded) or (template_name and is_branded_template(template_name)) or (template_name == "Demo")
+	should_wrap = (
+		bool(is_branded)
+		or (template_name and is_branded_template(template_name))
+		or (template_name == "Demo")
+	)
 	if should_wrap and not ("<!doctype html" in base_content.lower() or "<html" in base_content.lower()):
 		base_content = wrap_in_branded_template(base_content, template_name or "Demo")
 
 	sig_html = get_clean_user_signature(current_user)
 	base_content = append_signature_to_email_content(base_content, sig_html)
 
-	sent_count = 0
-	skipped_count = 0
-	errors = []
+	batch_size = min(max(int(batch_size or 25), 1), 100)
+	force_sync = str(run_sync).lower() in ("1", "true", "yes") or run_sync is True
 
-	for item in names:
-		recip_email = ""
-		contact_name = None
-		lead_name = None
+	if not force_sync and len(clean_names) > 20:
+		job_token = frappe.generate_hash(length=12)
+		frappe.cache.set_value(
+			f"crm_bulk_email_status:{job_token}",
+			{
+				"job_token": job_token,
+				"owner": current_user,
+				"total": len(clean_names),
+				"sent": 0,
+				"skipped": 0,
+				"failed": 0,
+				"processed": 0,
+				"done": False,
+				"errors": [],
+			},
+			expires_in_sec=3600,
+		)
+		frappe.enqueue(
+			"crm.api.daily_allocation._execute_bulk_email_job",
+			queue="long",
+			timeout=1800,
+			doctype=doctype,
+			names=clean_names,
+			subject=subject,
+			base_content=base_content,
+			user=current_user,
+			user_email=user_email,
+			user_fullname=user_fullname,
+			batch_size=batch_size,
+			job_token=job_token,
+		)
+		return {
+			"success": True,
+			"queued": True,
+			"job_token": job_token,
+			"total": len(clean_names),
+			"sent": 0,
+			"skipped": 0,
+			"failed": 0,
+			"errors": [],
+			"message": _("Queued bulk email job for {0} recipient(s) in background.").format(
+				len(clean_names)
+			),
+		}
 
-		if doctype == "CRM Lead":
-			lead_name = item
-			recip_email = frappe.db.get_value("CRM Lead", item, "email") or ""
-		elif doctype == "Contact":
-			contact_name = item
-			c_doc = frappe.get_doc("Contact", item)
-			recip_email = c_doc.email_id or (c_doc.email_ids[0].email_id if c_doc.email_ids else "")
-			lead_name = resolve_lead_for_contact(item)
-		elif doctype == "CRM Daily Allocation":
-			t_doc = frappe.db.get_value("CRM Daily Allocation", item, ["contact", "email"], as_dict=True)
-			if t_doc:
-				contact_name = t_doc.contact
-				recip_email = t_doc.email or ""
-				lead_name = resolve_lead_for_contact(contact_name)
-
-		if not recip_email:
-			skipped_count += 1
-			errors.append(f"{item}: No valid email address found")
-			continue
-
-		try:
-			# Personalize subject and content per recipient
-			recipient_doc = None
-			if contact_name and frappe.db.exists("Contact", contact_name):
-				recipient_doc = frappe.get_doc("Contact", contact_name).as_dict()
-			elif lead_name and frappe.db.exists("CRM Lead", lead_name):
-				recipient_doc = frappe.get_doc("CRM Lead", lead_name).as_dict()
-
-			recip_dict = recipient_doc or {}
-			r_first_name = recip_dict.get("first_name") or (recip_dict.get("full_name") or "").split(" ")[0] or ""
-			r_last_name = recip_dict.get("last_name") or ""
-			r_full_name = recip_dict.get("full_name") or f"{r_first_name} {r_last_name}".strip() or "there"
-			r_org_name = recip_dict.get("company_name") or recip_dict.get("organization") or ""
-
-			recip_dict["first_name"] = r_first_name
-			recip_dict["last_name"] = r_last_name
-			recip_dict["full_name"] = r_full_name
-			recip_dict["organization"] = r_org_name
-			recip_dict["prospect_name"] = r_full_name
-			recip_dict["company_name"] = r_org_name
-
-			recip_context = {
-				"doc": recip_dict,
-				"first_name": r_first_name,
-				"last_name": r_last_name,
-				"full_name": r_full_name,
-				"organization": r_org_name,
-				"company_name": r_org_name,
-				"prospect_name": r_full_name,
-				"email": recip_email,
-				"mobile_no": recip_dict.get("mobile_no") or "",
-			}
-
-			try:
-				personalized_subject = frappe.render_template(subject, recip_context)
-			except Exception:
-				personalized_subject = subject
-
-			try:
-				personalized_content = frappe.render_template(base_content, recip_context)
-			except Exception:
-				personalized_content = base_content
-
-			comm = frappe.new_doc("Communication")
-			comm.communication_type = "Communication"
-			comm.communication_medium = "Email"
-			comm.sent_or_received = "Sent"
-			comm.sender = user_email
-			comm.sender_full_name = user_fullname
-			comm.recipients = recip_email
-			comm.subject = personalized_subject
-			comm.content = personalized_content
-			comm.reference_doctype = "Contact" if contact_name else ("CRM Lead" if lead_name else "Contact")
-			comm.reference_name = contact_name or lead_name or item
-			comm.delivery_status = "Sending"
-			comm.flags.ignore_permissions = True
-			comm.flags.skip_add_signature = True
-			comm.insert()
-
-			comm.send_email(now=False)
-			comm.set_delivery_status(commit=True)
-
-			# Advance allocated task from To Do to In Progress
-			check_and_advance_task_to_in_progress(contact=contact_name, lead=lead_ref if (lead_ref := lead_name) else None, email=recip_email)
-			sent_count += 1
-		except Exception as e:
-			errors.append(f"{item}: {str(e)}")
-
-	frappe.db.commit()
-
-	return {
-		"success": True,
-		"sent": sent_count,
-		"skipped": skipped_count,
-		"errors": errors,
-		"message": _("Queued bulk email for {0} recipient(s).").format(sent_count) if sent_count else _("No emails were queued."),
-	}
+	res = _execute_bulk_email_job(
+		doctype=doctype,
+		names=clean_names,
+		subject=subject,
+		base_content=base_content,
+		user=current_user,
+		user_email=user_email,
+		user_fullname=user_fullname,
+		batch_size=batch_size,
+	)
+	res["queued"] = False
+	res["message"] = (
+		_("Queued bulk email for {0} recipient(s).").format(res["sent"])
+		if res["sent"]
+		else _("No emails were queued.")
+	)
+	return res
 
 
-@frappe.whitelist()
-@sales_user_only
-def bulk_send_email_queue(names: list[str] | str, force_send: bool = False) -> dict[str, Any]:
-	"""Bulk send selected Email Queue records using Frappe's native EmailQueue sending mechanism.
-
-	- Only processes user-selected records.
-	- Validates permissions (write on Email Queue or CRM Admin/Manager).
-	- Filters for eligible statuses ('Not Sent', 'Partially Sent', or 'Error' if force_send).
-	- Skips records already 'Sending' or 'Sent'.
-	- Atomically updates status to 'Sending' to avoid concurrent double-sends.
-	- Dispatches through native EmailQueue.send(force_send=True).
-	- Returns detailed counts: total, eligible, sent, failed, skipped.
+def _is_safe_pre_delivery_smtp_error(err: Exception) -> bool:
 	"""
-	from frappe.email.doctype.email_queue.email_queue import EmailQueue
-
-	if not names:
-		frappe.throw(_("No Email Queue records selected."))
-
-	if isinstance(names, str):
-		try:
-			parsed = frappe.parse_json(names)
-			if isinstance(parsed, (list, tuple, str, dict)):
-				names = parsed
-			else:
-				names = [names]
-		except Exception:
-			names = [names]
-
-	if isinstance(names, (str, dict)):
-		names = [names]
-
-	if not isinstance(names, (list, tuple)):
-		frappe.throw(_("Invalid Email Queue selection."))
-
-	# Normalize list elements to clean, non-empty string IDs (handles strings, row dicts, etc.)
-	clean_names: list[str] = []
-	for item in names:
-		val = None
-		if isinstance(item, dict):
-			val = item.get("name") or item.get("id")
-		elif isinstance(item, str):
-			val = item.strip()
-		elif item is not None:
-			val = str(item).strip()
-
-		if val and isinstance(val, str) and val.strip():
-			clean_names.append(val.strip())
-
-	# Deduplicate while preserving order
-	clean_names = list(dict.fromkeys(clean_names))
-
-	if not clean_names:
-		frappe.throw(_("No valid Email Queue record names found in selection."))
-
-	# Permission check
-	user = frappe.session.user
-	if user != "Administrator" and not frappe.has_permission("Email Queue", "write"):
-		user_roles = set(frappe.get_roles(user))
-		if not user_roles.intersection({"System Manager", "Sales Manager", "CRM Manager"}):
-			frappe.throw(_("Permission denied to send Email Queue."), frappe.PermissionError)
-
-	records = frappe.get_all(
-		"Email Queue",
-		filters={"name": ["in", clean_names]},
-		fields=["name", "status", "sender"],
+	Return True ONLY for clear pre-delivery connection/421 errors.
+	Ambiguous timeout errors ('timed out', 'timeout', TimeoutError) return False
+	because the SMTP server may have already accepted the email.
+	"""
+	err_lower = str(err).lower()
+	if isinstance(err, TimeoutError) or "timed out" in err_lower or "timeout" in err_lower:
+		return False
+	if isinstance(
+		err, (ConnectionRefusedError, ConnectionResetError, ConnectionAbortedError, BrokenPipeError)
+	):
+		return True
+	return any(
+		tok in err_lower
+		for tok in (
+			"connection refused",
+			"connection reset",
+			"421",
+			"service not available",
+			"try again later",
+		)
 	)
 
-	sent_list = []
-	failed_list = []
-	skipped_list = []
 
-	for r in records:
-		q_name = r.name
-		st = r.status
+def _is_timeout_error(err: Exception) -> bool:
+	err_lower = str(err).lower()
+	return isinstance(err, TimeoutError) or "timed out" in err_lower or "timeout" in err_lower
 
-		# 1. Skip if already sent or currently being processed
-		if st == "Sent":
-			skipped_list.append({"name": q_name, "reason": "Already sent"})
-			continue
-		if st == "Sending":
-			skipped_list.append({"name": q_name, "reason": "Already being processed"})
-			continue
-		if st == "Error" and not force_send:
-			skipped_list.append({"name": q_name, "reason": "Previous Error (retry not forced)"})
-			continue
 
-		# 2. Status must be eligible ('Not Sent', 'Partially Sent', or 'Error' when forced)
-		if st not in ("Not Sent", "Partially Sent", "Error"):
-			skipped_list.append({"name": q_name, "reason": f"Status '{st}' not eligible for sending"})
-			continue
+def _execute_bulk_email_queue_job(
+	eligible_names: list[str],
+	force_send: bool = False,
+	batch_size: int = 20,
+	user: str | None = None,
+	job_token: str | None = None,
+	total_selected: int | None = None,
+	initial_skipped: list[dict[str, str]] | None = None,
+) -> dict[str, Any]:
+	"""Background worker that processes Email Queue records in controlled batches without duplicate sends."""
+	import time
 
-		# 3. Process via Frappe native EmailQueue.send
-		try:
-			queue_doc = EmailQueue.find(q_name)
-			if not queue_doc:
-				skipped_list.append({"name": q_name, "reason": "Document not found"})
-				continue
+	from frappe.email.doctype.email_queue.email_queue import EmailQueue
 
-			# Atomically update to Sending to prevent race conditions
-			frappe.db.set_value("Email Queue", q_name, "status", "Sending", update_modified=False)
-			frappe.db.commit()
+	batch_size = min(max(int(batch_size or 20), 1), 50)
+	sent_list: list[str] = []
+	failed_list: list[dict[str, str]] = []
+	skipped_list: list[dict[str, str]] = list(initial_skipped or [])
+	total_count = total_selected if total_selected is not None else len(eligible_names)
+	eligible_statuses = (
+		("Not Sent", "Partially Sent", "Error") if force_send else ("Not Sent", "Partially Sent")
+	)
 
-			# Send with transient connection retry and pacing
-			for attempt in range(2):
+	def _publish_status(done: bool = False):
+		if not job_token:
+			return
+		payload = {
+			"job_token": job_token,
+			"owner": user,
+			"total_selected": total_count,
+			"eligible": len(eligible_names),
+			"sent": len(sent_list),
+			"failed": len(failed_list),
+			"skipped": len(skipped_list),
+			"processed": len(sent_list) + len(failed_list),
+			"done": done,
+			"details": {
+				"sent": sent_list,
+				"failed": failed_list[:20],
+				"skipped": skipped_list[:20],
+			},
+		}
+		frappe.cache.set_value(f"crm_email_queue_bulk_status:{job_token}", payload, expires_in_sec=3600)
+		if user:
+			try:
+				event = "crm_email_queue_bulk_complete" if done else "crm_email_queue_bulk_progress"
+				frappe.publish_realtime(event, payload, user=user)
+			except Exception:
+				pass
+
+	_publish_status(done=False)
+
+	for start in range(0, len(eligible_names), batch_size):
+		batch = eligible_names[start : start + batch_size]
+		for q_name in batch:
+			sp_name = f"eq_send_{frappe.generate_hash(length=6)}"
+			try:
+				cur_status = frappe.db.get_value("Email Queue", q_name, "status")
+				if cur_status not in eligible_statuses:
+					skipped_list.append({"name": q_name, "reason": f"Skipped (current status: {cur_status})"})
+					continue
+
+				# If retrying an Error record with force_send=True, move Error -> Not Sent atomically
+				# so native EmailQueue.claim() can claim it ('Not Sent' / 'Partially Sent' -> 'Sending').
+				if cur_status == "Error" and force_send:
+					frappe.db.sql(
+						"UPDATE `tabEmail Queue` SET status = 'Not Sent' WHERE name = %s AND status = 'Error'",
+						(q_name,),
+					)
+					frappe.db.commit()
+
+				queue_doc = EmailQueue.find(q_name)
+				if not queue_doc:
+					skipped_list.append({"name": q_name, "reason": "Document not found"})
+					continue
+
+				frappe.db.savepoint(sp_name)
+				# Bounded retry ONLY for safe pre-delivery connection / 421 errors (never on timeouts)
+				for attempt in range(2):
+					try:
+						queue_doc.send(force_send=True)
+						break
+					except Exception as send_err:
+						if attempt == 0 and _is_safe_pre_delivery_smtp_error(send_err):
+							# Reload from DB and verify latest persisted status before retrying
+							persisted_status = frappe.db.get_value("Email Queue", q_name, "status")
+							if persisted_status in ("Sent", "Error"):
+								break
+							reloaded_doc = EmailQueue.find(q_name)
+							if not reloaded_doc:
+								break
+							queue_doc = reloaded_doc
+							time.sleep(1)
+							continue
+						raise
+
+				frappe.db.commit()
+				final_status = frappe.db.get_value("Email Queue", q_name, "status")
+
+				# NEVER mark as Sent unless Email Queue confirms status == 'Sent'
+				if final_status == "Sent":
+					sent_list.append(q_name)
+				elif final_status == "Error":
+					failed_list.append({"name": q_name, "error": "SMTP send failed, marked as Error"})
+				elif final_status == "Sending":
+					# Interrupted while Sending without exception: mark Error for manual review to avoid duplicate sends
+					frappe.db.set_value(
+						"Email Queue",
+						q_name,
+						{
+							"status": "Error",
+							"error": "Email Queue remained in Sending state after send(); marked Error for manual review to prevent duplicate delivery.",
+						},
+						update_modified=False,
+					)
+					frappe.db.commit()
+					failed_list.append(
+						{
+							"name": q_name,
+							"error": "Incomplete delivery (status remained Sending; marked Error)",
+						}
+					)
+				else:
+					failed_list.append(
+						{"name": q_name, "error": f"Incomplete delivery (status: {final_status})"}
+					)
+
+				if not frappe.flags.in_test:
+					time.sleep(0.2)
+			except Exception as e:
 				try:
-					queue_doc.send(force_send=True)
-					break
-				except Exception as send_err:
-					if attempt == 0 and ("connection" in str(send_err).lower() or "socket" in str(send_err).lower()):
-						import time
-						time.sleep(1)
-						continue
-					raise send_err
+					frappe.db.rollback(save_point=sp_name)
+				except Exception:
+					frappe.db.rollback()
+				persisted_after_err = frappe.db.get_value("Email Queue", q_name, "status")
+				if persisted_after_err == "Sent":
+					# Delivery already succeeded and committed before exception
+					sent_list.append(q_name)
+					continue
 
-			frappe.db.commit()
+				if _is_timeout_error(e):
+					err_note = (
+						"Uncertain SMTP delivery outcome (timeout); marked Error for manual review "
+						"to prevent automatic resend by custom jobs or Frappe's native Email Queue scheduler.\n"
+						f"{frappe.get_traceback()}"
+					)
+					frappe.log_error(
+						title=f"Uncertain SMTP Delivery (Timeout) {q_name}",
+						message=err_note,
+					)
+					frappe.db.set_value(
+						"Email Queue",
+						q_name,
+						{"status": "Error", "error": err_note},
+						update_modified=False,
+					)
+					frappe.db.commit()
+					failed_list.append(
+						{
+							"name": q_name,
+							"error": "Uncertain SMTP delivery outcome (timeout); marked Error for manual review to prevent duplicate delivery.",
+						}
+					)
+				else:
+					frappe.log_error(
+						title=f"Bulk Send Email Queue Error {q_name}", message=frappe.get_traceback()
+					)
+					frappe.db.set_value("Email Queue", q_name, "status", "Error", update_modified=False)
+					frappe.db.commit()
+					failed_list.append({"name": q_name, "error": str(e)})
 
-			final_status = frappe.db.get_value("Email Queue", q_name, "status")
-			if final_status == "Sent":
-				sent_list.append(q_name)
-			elif final_status == "Error":
-				failed_list.append({"name": q_name, "error": "SMTP send failed, marked as Error"})
-			else:
-				sent_list.append(q_name)
+		_publish_status(done=False)
 
-			# Gentle pacing to avoid SMTP rate limiting on bulk sends
-			import time
-			time.sleep(0.3)
-
-		except Exception as e:
-			frappe.db.rollback()
-			frappe.log_error(title=f"Bulk Send Email Queue Error {q_name}", message=frappe.get_traceback())
-			frappe.db.set_value("Email Queue", q_name, "status", "Error", update_modified=False)
-			frappe.db.commit()
-			failed_list.append({"name": q_name, "error": str(e)})
-
+	_publish_status(done=True)
 	return {
-		"total_selected": len(clean_names),
-		"eligible": len(sent_list) + len(failed_list),
+		"total_selected": total_count,
+		"eligible": len(eligible_names),
 		"sent": len(sent_list),
 		"failed": len(failed_list),
 		"skipped": len(skipped_list),
@@ -2730,3 +3210,125 @@ def bulk_send_email_queue(names: list[str] | str, force_send: bool = False) -> d
 			"skipped": skipped_list,
 		},
 	}
+
+
+@frappe.whitelist()
+@sales_user_only
+def get_bulk_email_queue_status(job_token: str) -> dict[str, Any]:
+	"""Poll status of a background Email Queue bulk send job (owner or System Manager/Administrator only)."""
+	if not job_token or not str(job_token).strip():
+		frappe.throw(_("Missing job token."), frappe.ValidationError)
+	return _get_authorized_job_status(f"crm_email_queue_bulk_status:{str(job_token).strip()}")
+
+
+@frappe.whitelist()
+@sales_user_only
+def bulk_send_email_queue(
+	names: list[str] | str,
+	force_send: bool = False,
+	batch_size: int = 20,
+	run_sync: bool | int | str = False,
+) -> dict[str, Any]:
+	"""Bulk send selected Email Queue records in controlled background batches."""
+	clean_names = _normalize_id_list(names)
+	if not clean_names:
+		frappe.throw(_("No valid Email Queue record names found in selection."))
+
+	user = frappe.session.user
+	if user != "Administrator" and not frappe.has_permission("Email Queue", "write"):
+		user_roles = set(frappe.get_roles(user))
+		if not user_roles.intersection({"System Manager", "Sales Manager", "CRM Manager"}):
+			frappe.throw(_("Permission denied to send Email Queue."), frappe.PermissionError)
+
+	force_flag = str(force_send).lower() in ("1", "true", "yes") or force_send is True
+	records = frappe.get_all(
+		"Email Queue",
+		filters={"name": ["in", clean_names]},
+		fields=["name", "status"],
+	)
+
+	eligible_names: list[str] = []
+	skipped_list: list[dict[str, str]] = []
+	found_names = {r["name"] for r in records}
+
+	for missing in clean_names:
+		if missing not in found_names:
+			skipped_list.append({"name": missing, "reason": "Document not found"})
+
+	for r in records:
+		q_name = r["name"]
+		st = r["status"]
+		if st == "Sent":
+			skipped_list.append({"name": q_name, "reason": "Already sent"})
+		elif st == "Sending":
+			skipped_list.append({"name": q_name, "reason": "Already being processed"})
+		elif st == "Error" and not force_flag:
+			skipped_list.append({"name": q_name, "reason": "Previous Error (retry not forced)"})
+		elif st not in ("Not Sent", "Partially Sent", "Error"):
+			skipped_list.append({"name": q_name, "reason": f"Status '{st}' not eligible for sending"})
+		else:
+			eligible_names.append(q_name)
+
+	if not eligible_names:
+		return {
+			"queued": False,
+			"total_selected": len(clean_names),
+			"eligible": 0,
+			"sent": 0,
+			"failed": 0,
+			"skipped": len(skipped_list),
+			"details": {"sent": [], "failed": [], "skipped": skipped_list},
+		}
+
+	force_sync = str(run_sync).lower() in ("1", "true", "yes") or run_sync is True
+	if not force_sync:
+		job_token = frappe.generate_hash(length=12)
+		frappe.cache.set_value(
+			f"crm_email_queue_bulk_status:{job_token}",
+			{
+				"job_token": job_token,
+				"owner": user,
+				"total_selected": len(clean_names),
+				"eligible": len(eligible_names),
+				"sent": 0,
+				"failed": 0,
+				"skipped": len(skipped_list),
+				"processed": 0,
+				"done": False,
+				"details": {"sent": [], "failed": [], "skipped": skipped_list[:20]},
+			},
+			expires_in_sec=3600,
+		)
+		frappe.enqueue(
+			"crm.api.daily_allocation._execute_bulk_email_queue_job",
+			queue="long",
+			timeout=1800,
+			eligible_names=eligible_names,
+			force_send=force_flag,
+			batch_size=min(max(int(batch_size or 20), 1), 50),
+			user=user,
+			job_token=job_token,
+			total_selected=len(clean_names),
+			initial_skipped=skipped_list,
+		)
+		return {
+			"queued": True,
+			"job_token": job_token,
+			"total_selected": len(clean_names),
+			"eligible": len(eligible_names),
+			"sent": 0,
+			"failed": 0,
+			"skipped": len(skipped_list),
+			"details": {"sent": [], "failed": [], "skipped": skipped_list},
+		}
+
+	res = _execute_bulk_email_queue_job(
+		eligible_names=eligible_names,
+		force_send=force_flag,
+		batch_size=min(max(int(batch_size or 20), 1), 50),
+		user=user,
+		total_selected=len(clean_names),
+		initial_skipped=skipped_list,
+	)
+	res["queued"] = False
+	return res

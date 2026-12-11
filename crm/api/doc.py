@@ -610,6 +610,156 @@ def remove_assignments(doctype: str, name: str, assignees: str | list):
 
 
 @frappe.whitelist()
+def bulk_assign_documents(
+	doctype: str,
+	names: str | list,
+	assign_to: str | list,
+	request_id: str | None = None,
+	re_assign: bool | int | str = True,
+):
+	"""
+	Idempotent bulk assignment for Contacts, Leads, Deals, or Tasks.
+	- Prevents duplicate submissions via request_id cache guard.
+	- Skips records already assigned to the exact target user(s).
+	- Validates permissions per document and handles partial failures gracefully.
+	- Suppresses per-record realtime storms and emits a single refresh event.
+	"""
+	from frappe.desk.form.assign_to import add as assign_to_add
+
+	if not doctype or doctype not in {"Contact", "CRM Lead", "CRM Deal", "CRM Task"}:
+		frappe.throw(
+			_("Unsupported DocType for bulk assignment: {0}").format(doctype), frappe.ValidationError
+		)
+
+	parsed_names = frappe.parse_json(names) if isinstance(names, str) else names
+	if not isinstance(parsed_names, (list, tuple)) or not parsed_names:
+		frappe.throw(_("Please select at least one record to assign."), frappe.ValidationError)
+	clean_names = list(dict.fromkeys(str(n).strip() for n in parsed_names if n and str(n).strip()))
+	if not clean_names:
+		frappe.throw(_("Please select at least one valid record."), frappe.ValidationError)
+
+	parsed_users = frappe.parse_json(assign_to) if isinstance(assign_to, str) else assign_to
+	if isinstance(parsed_users, str):
+		parsed_users = [parsed_users]
+	if not isinstance(parsed_users, (list, tuple)) or not parsed_users:
+		frappe.throw(_("Please select at least one user to assign."), frappe.ValidationError)
+	target_users = list(dict.fromkeys(str(u).strip() for u in parsed_users if u and str(u).strip()))
+	if not target_users:
+		frappe.throw(_("Please select at least one valid user."), frappe.ValidationError)
+
+	for u in target_users:
+		enabled = frappe.db.get_value("User", u, "enabled")
+		if not enabled:
+			frappe.throw(_("Invalid or disabled user: {0}").format(u), frappe.ValidationError)
+
+	if not frappe.has_permission(doctype, "write"):
+		frappe.throw(_("Not permitted to assign {0}.").format(doctype), frappe.PermissionError)
+
+	# Idempotency guard against duplicate button clicks / retries
+	req_key = None
+	if request_id and str(request_id).strip():
+		req_key = f"crm_bulk_assign:{frappe.session.user}:{doctype}:{str(request_id).strip()}"
+		cached = frappe.cache.get_value(req_key)
+		if cached:
+			if cached.get("in_progress"):
+				return {
+					"success": True,
+					"duplicate": True,
+					"in_progress": True,
+					"assigned": 0,
+					"skipped": 0,
+					"failed": 0,
+					"errors": [],
+				}
+			return {**cached, "duplicate": True}
+		frappe.cache.set_value(req_key, {"in_progress": True}, expires_in_sec=300)
+
+	assigned_count = 0
+	skipped_count = 0
+	failed_count = 0
+	errors: list[str] = []
+
+	# Pre-fetch existing open ToDos for these records to avoid duplicate assignments
+	existing_todos = frappe.get_all(
+		"ToDo",
+		filters={
+			"reference_type": doctype,
+			"reference_name": ["in", clean_names],
+			"allocated_to": ["in", target_users],
+			"status": "Open",
+		},
+		fields=["reference_name", "allocated_to"],
+	)
+	already_assigned: dict[str, set[str]] = {}
+	for t in existing_todos:
+		already_assigned.setdefault(t["reference_name"], set()).add(t["allocated_to"])
+
+	re_assign_flag = str(re_assign).lower() in ("1", "true", "yes") or re_assign is True
+	prev_bulk_flag = getattr(frappe.flags, "in_bulk_assign", False)
+	frappe.flags.in_bulk_assign = True
+
+	try:
+		for docname in clean_names:
+			if not frappe.db.exists(doctype, docname):
+				failed_count += 1
+				errors.append(f"{docname}: Record not found")
+				continue
+
+			if not frappe.has_permission(doctype, "write", doc=docname):
+				failed_count += 1
+				errors.append(f"{docname}: Permission denied")
+				continue
+
+			existing_for_doc = already_assigned.get(docname, set())
+			users_to_add = [u for u in target_users if u not in existing_for_doc]
+			if not users_to_add:
+				skipped_count += 1
+				continue
+
+			sp_name = f"bulk_assign_{frappe.generate_hash(length=6)}"
+			try:
+				frappe.db.savepoint(sp_name)
+				assign_to_add(
+					{
+						"doctype": doctype,
+						"name": docname,
+						"assign_to": users_to_add,
+						"bulk_assign": True,
+						"re_assign": re_assign_flag,
+					}
+				)
+				assigned_count += 1
+			except Exception as e:
+				frappe.db.rollback(save_point=sp_name)
+				failed_count += 1
+				errors.append(f"{docname}: {e}")
+
+		frappe.db.commit()
+	finally:
+		frappe.flags.in_bulk_assign = prev_bulk_flag
+
+	if assigned_count > 0:
+		try:
+			frappe.publish_realtime("crm_tasks_updated", {"bulk_assigned": assigned_count}, after_commit=True)
+		except Exception:
+			pass
+
+	user_names = [frappe.db.get_value("User", u, "full_name") or u for u in target_users]
+	result = {
+		"success": True,
+		"duplicate": False,
+		"assigned": assigned_count,
+		"skipped": skipped_count,
+		"failed": failed_count,
+		"errors": errors[:20],
+		"assigned_to_names": user_names,
+	}
+	if req_key:
+		frappe.cache.set_value(req_key, result, expires_in_sec=300)
+	return result
+
+
+@frappe.whitelist()
 def add_seen(doctype: str, name: str):
 	doc = frappe.get_doc(doctype, name)
 	doc.check_permission("read")

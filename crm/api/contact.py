@@ -18,7 +18,12 @@ def sync_allocation_fields_on_contact_update(doc):
 	if not name:
 		return
 	org_name = getattr(doc, "company_name", None) or ""
-	from crm.api.daily_allocation import resolve_country_for_contact, get_timezone_for_country, format_timezone_label
+	from crm.api.daily_allocation import (
+		resolve_country_for_contact,
+		get_timezone_for_country,
+		format_timezone_label,
+	)
+
 	cntry = resolve_country_for_contact(name, org_name)
 	tz = get_timezone_for_country(cntry) if cntry else "Not Available"
 	tz_label = format_timezone_label(tz, cntry) if tz != "Not Available" else "Not Available"
@@ -182,6 +187,7 @@ def search_emails(txt: str | None = None) -> list[Any]:
 # CONTACT ACTIVITY ENDPOINTS
 # -------------------------------------------------------------
 
+
 def _format_seconds(seconds: int | float | None) -> str:
 	if not seconds:
 		return "00:00"
@@ -215,12 +221,20 @@ def get_contact_activities(contact: str) -> dict[str, Any]:
 
 	# Attached call notes to exclude from standalone notes tab
 	call_names_pre = set()
-	for c in frappe.db.get_all("CRM Call Log", filters={"reference_doctype": "Contact", "reference_docname": contact}, pluck="name"):
+	for c in frappe.db.get_all(
+		"CRM Call Log", filters={"reference_doctype": "Contact", "reference_docname": contact}, pluck="name"
+	):
 		call_names_pre.add(c)
-	for c in frappe.db.get_all("Dynamic Link", filters={"link_doctype": "Contact", "link_name": contact, "parenttype": "CRM Call Log"}, pluck="parent"):
+	for c in frappe.db.get_all(
+		"Dynamic Link",
+		filters={"link_doctype": "Contact", "link_name": contact, "parenttype": "CRM Call Log"},
+		pluck="parent",
+	):
 		call_names_pre.add(c)
 	for l in leads:
-		for c in frappe.db.get_all("CRM Call Log", filters={"reference_doctype": "CRM Lead", "reference_docname": l}, pluck="name"):
+		for c in frappe.db.get_all(
+			"CRM Call Log", filters={"reference_doctype": "CRM Lead", "reference_docname": l}, pluck="name"
+		):
 			call_names_pre.add(c)
 	for p in phones:
 		cleaned_digits = "".join(ch for ch in p if ch.isdigit())
@@ -228,7 +242,9 @@ def get_contact_activities(contact: str) -> dict[str, Any]:
 			suffix = cleaned_digits[-10:] if len(cleaned_digits) >= 10 else cleaned_digits
 			for c in frappe.db.get_all("CRM Call Log", filters={"to": ["like", f"%{suffix}%"]}, pluck="name"):
 				call_names_pre.add(c)
-			for c in frappe.db.get_all("CRM Call Log", filters={"from": ["like", f"%{suffix}%"]}, pluck="name"):
+			for c in frappe.db.get_all(
+				"CRM Call Log", filters={"from": ["like", f"%{suffix}%"]}, pluck="name"
+			):
 				call_names_pre.add(c)
 		else:
 			for c in frappe.db.get_all("CRM Call Log", filters={"to": p}, pluck="name"):
@@ -243,9 +259,20 @@ def get_contact_activities(contact: str) -> dict[str, Any]:
 			"CRM Call Log",
 			filters={"name": ["in", list(call_names_pre)]},
 			fields=[
-				"name", "caller", "receiver", "from", "to", "duration",
-				"start_time", "end_time", "status", "type", "recording_url",
-				"creation", "note", "owner"
+				"name",
+				"caller",
+				"receiver",
+				"from",
+				"to",
+				"duration",
+				"start_time",
+				"end_time",
+				"status",
+				"type",
+				"recording_url",
+				"creation",
+				"note",
+				"owner",
 			],
 			order_by="creation desc",
 		)
@@ -257,12 +284,20 @@ def get_contact_activities(contact: str) -> dict[str, Any]:
 	# 1. NOTES (FCRM Note)
 	# ---------------------------------------------------------
 	note_names = set()
-	for n in frappe.db.get_all("FCRM Note", filters={"reference_doctype": "Contact", "reference_docname": contact}, pluck="name"):
+	for n in frappe.db.get_all(
+		"FCRM Note", filters={"reference_doctype": "Contact", "reference_docname": contact}, pluck="name"
+	):
 		note_names.add(n)
-	for n in frappe.db.get_all("Dynamic Link", filters={"link_doctype": "Contact", "link_name": contact, "parenttype": "FCRM Note"}, pluck="parent"):
+	for n in frappe.db.get_all(
+		"Dynamic Link",
+		filters={"link_doctype": "Contact", "link_name": contact, "parenttype": "FCRM Note"},
+		pluck="parent",
+	):
 		note_names.add(n)
 	for l in leads:
-		for n in frappe.db.get_all("FCRM Note", filters={"reference_doctype": "CRM Lead", "reference_docname": l}, pluck="name"):
+		for n in frappe.db.get_all(
+			"FCRM Note", filters={"reference_doctype": "CRM Lead", "reference_docname": l}, pluck="name"
+		):
 			note_names.add(n)
 
 	# Exclude notes that are attached to call logs so they only appear inside the Call card
@@ -273,7 +308,17 @@ def get_contact_activities(contact: str) -> dict[str, Any]:
 		raw_notes = frappe.get_all(
 			"FCRM Note",
 			filters={"name": ["in", list(note_names)]},
-			fields=["name", "title", "content", "pinned", "pinned_by", "pinned_on", "owner", "creation", "modified"],
+			fields=[
+				"name",
+				"title",
+				"content",
+				"pinned",
+				"pinned_by",
+				"pinned_on",
+				"owner",
+				"creation",
+				"modified",
+			],
 			order_by="creation desc",
 		)
 
@@ -281,19 +326,35 @@ def get_contact_activities(contact: str) -> dict[str, Any]:
 	# 2. MEETINGS (Event)
 	# ---------------------------------------------------------
 	event_names = set()
-	for e in frappe.db.get_all("Event", filters={"reference_doctype": "Contact", "reference_docname": contact}, pluck="name"):
+	for e in frappe.db.get_all(
+		"Event", filters={"reference_doctype": "Contact", "reference_docname": contact}, pluck="name"
+	):
 		event_names.add(e)
-	for e in frappe.db.get_all("Event Participants", filters={"reference_doctype": "Contact", "reference_docname": contact}, pluck="parent"):
+	for e in frappe.db.get_all(
+		"Event Participants",
+		filters={"reference_doctype": "Contact", "reference_docname": contact},
+		pluck="parent",
+	):
 		event_names.add(e)
 	for email in emails:
 		for e in frappe.db.get_all("Event Participants", filters={"email": email}, pluck="parent"):
 			event_names.add(e)
-	for e in frappe.db.get_all("Dynamic Link", filters={"link_doctype": "Contact", "link_name": contact, "parenttype": "Event"}, pluck="parent"):
+	for e in frappe.db.get_all(
+		"Dynamic Link",
+		filters={"link_doctype": "Contact", "link_name": contact, "parenttype": "Event"},
+		pluck="parent",
+	):
 		event_names.add(e)
 	for l in leads:
-		for e in frappe.db.get_all("Event", filters={"reference_doctype": "CRM Lead", "reference_docname": l}, pluck="name"):
+		for e in frappe.db.get_all(
+			"Event", filters={"reference_doctype": "CRM Lead", "reference_docname": l}, pluck="name"
+		):
 			event_names.add(e)
-		for e in frappe.db.get_all("Event Participants", filters={"reference_doctype": "CRM Lead", "reference_docname": l}, pluck="parent"):
+		for e in frappe.db.get_all(
+			"Event Participants",
+			filters={"reference_doctype": "CRM Lead", "reference_docname": l},
+			pluck="parent",
+		):
 			event_names.add(e)
 
 	raw_events = []
@@ -331,7 +392,9 @@ def get_contact_activities(contact: str) -> dict[str, Any]:
 		pluck="name",
 	):
 		comm_names.add(c)
-	for c in frappe.db.get_all("Communication Link", filters={"link_doctype": "Contact", "link_name": contact}, pluck="parent"):
+	for c in frappe.db.get_all(
+		"Communication Link", filters={"link_doctype": "Contact", "link_name": contact}, pluck="parent"
+	):
 		comm_names.add(c)
 	for l in leads:
 		for c in frappe.db.get_all(
@@ -345,7 +408,9 @@ def get_contact_activities(contact: str) -> dict[str, Any]:
 			pluck="name",
 		):
 			comm_names.add(c)
-		for c in frappe.db.get_all("Communication Link", filters={"link_doctype": "CRM Lead", "link_name": l}, pluck="parent"):
+		for c in frappe.db.get_all(
+			"Communication Link", filters={"link_doctype": "CRM Lead", "link_name": l}, pluck="parent"
+		):
 			comm_names.add(c)
 	for email in emails:
 		for c in frappe.db.sql(
@@ -366,9 +431,20 @@ def get_contact_activities(contact: str) -> dict[str, Any]:
 				"communication_type": ["in", ["Communication", "Automated Message"]],
 			},
 			fields=[
-				"name", "sender", "sender_full_name", "recipients", "cc", "bcc",
-				"subject", "content", "communication_date", "creation", "delivery_status",
-				"sent_or_received", "in_reply_to", "message_id"
+				"name",
+				"sender",
+				"sender_full_name",
+				"recipients",
+				"cc",
+				"bcc",
+				"subject",
+				"content",
+				"communication_date",
+				"creation",
+				"delivery_status",
+				"sent_or_received",
+				"in_reply_to",
+				"message_id",
 			],
 			order_by="creation desc",
 		)
@@ -403,26 +479,35 @@ def get_contact_activities(contact: str) -> dict[str, Any]:
 	# ---------------------------------------------------------
 	all_users_to_fetch = set()
 	for n in raw_notes:
-		if n.owner: all_users_to_fetch.add(n.owner)
+		if n.owner:
+			all_users_to_fetch.add(n.owner)
 	for c in raw_calls:
 		call_type = c.type or "Outgoing"
 		uid = c.caller if call_type == "Outgoing" else c.receiver
-		if uid: all_users_to_fetch.add(uid)
-		if c.owner: all_users_to_fetch.add(c.owner)
+		if uid:
+			all_users_to_fetch.add(uid)
+		if c.owner:
+			all_users_to_fetch.add(c.owner)
 	for e in raw_events:
-		if e.owner: all_users_to_fetch.add(e.owner)
+		if e.owner:
+			all_users_to_fetch.add(e.owner)
 	for su in raw_status_updates:
-		if su.get("owner"): all_users_to_fetch.add(su["owner"])
+		if su.get("owner"):
+			all_users_to_fetch.add(su["owner"])
 
 	user_full_names = {}
 	if all_users_to_fetch:
-		for u in frappe.get_all("User", filters={"name": ["in", list(all_users_to_fetch)]}, fields=["name", "full_name"]):
+		for u in frappe.get_all(
+			"User", filters={"name": ["in", list(all_users_to_fetch)]}, fields=["name", "full_name"]
+		):
 			user_full_names[u.name] = u.full_name or u.name
 
 	call_notes_map = {}
 	note_ids_for_calls = [c.note for c in raw_calls if c.note]
 	if note_ids_for_calls:
-		for fn in frappe.get_all("FCRM Note", filters={"name": ["in", note_ids_for_calls]}, fields=["name", "content"]):
+		for fn in frappe.get_all(
+			"FCRM Note", filters={"name": ["in", note_ids_for_calls]}, fields=["name", "content"]
+		):
 			call_notes_map[fn.name] = fn.content or ""
 
 	# ---------------------------------------------------------
@@ -431,21 +516,23 @@ def get_contact_activities(contact: str) -> dict[str, Any]:
 	notes_list = []
 	for n in raw_notes:
 		author = user_full_names.get(n.owner, n.owner or "User")
-		notes_list.append({
-			"activity_type": "note",
-			"name": n.name,
-			"title": n.title or _("Note"),
-			"content": n.content or "",
-			"owner": n.owner,
-			"author_name": author,
-			"creation": str(n.creation),
-			"modified": str(n.modified),
-			"date": str(n.creation),
-			"pinned": bool(n.pinned),
-			"pinned_by": n.pinned_by,
-			"pinned_on": str(n.pinned_on) if n.pinned_on else None,
-			"activity_title": _("{0} added a note").format(author),
-		})
+		notes_list.append(
+			{
+				"activity_type": "note",
+				"name": n.name,
+				"title": n.title or _("Note"),
+				"content": n.content or "",
+				"owner": n.owner,
+				"author_name": author,
+				"creation": str(n.creation),
+				"modified": str(n.modified),
+				"date": str(n.creation),
+				"pinned": bool(n.pinned),
+				"pinned_by": n.pinned_by,
+				"pinned_on": str(n.pinned_on) if n.pinned_on else None,
+				"activity_title": _("{0} added a note").format(author),
+			}
+		)
 
 	calls_list = []
 	twilio_recording_enabled = bool(frappe.db.get_single_value("CRM Twilio Settings", "record_calls"))
@@ -470,52 +557,58 @@ def get_contact_activities(contact: str) -> dict[str, Any]:
 		else:
 			rec_status = "none"
 
-		calls_list.append({
-			"activity_type": "call",
-			"name": c.name,
-			"type": call_type,
-			"caller": c.caller,
-			"receiver": c.receiver,
-			"user": user_id,
-			"user_name": user_name,
-			"phone": phone_no or (phones[0] if phones else ""),
-			"prospect_name": contact_doc.full_name,
-			"duration": dur,
-			"duration_formatted": _format_seconds(dur),
-			"status": c.status or "Completed",
-			"start_time": str(c.start_time or c.creation),
-			"date": str(c.start_time or c.creation),
-			"creation": str(c.creation),
-			"note": call_notes_map.get(c.note, str(c.note) if c.note else ""),
-			"recording_url": recording_path,
-			"recording_status": rec_status,
-			"has_recording": bool(recording_path),
-			"activity_title": (
-				_("{0} called this prospect").format(user_name)
-				if call_type == "Outgoing"
-				else _("{0} received a call").format(user_name)
-			),
-		})
+		calls_list.append(
+			{
+				"activity_type": "call",
+				"name": c.name,
+				"type": call_type,
+				"caller": c.caller,
+				"receiver": c.receiver,
+				"user": user_id,
+				"user_name": user_name,
+				"phone": phone_no or (phones[0] if phones else ""),
+				"prospect_name": contact_doc.full_name,
+				"duration": dur,
+				"duration_formatted": _format_seconds(dur),
+				"status": c.status or "Completed",
+				"start_time": str(c.start_time or c.creation),
+				"date": str(c.start_time or c.creation),
+				"creation": str(c.creation),
+				"note": call_notes_map.get(c.note, str(c.note) if c.note else ""),
+				"recording_url": recording_path,
+				"recording_status": rec_status,
+				"has_recording": bool(recording_path),
+				"activity_title": (
+					_("{0} called this prospect").format(user_name)
+					if call_type == "Outgoing"
+					else _("{0} received a call").format(user_name)
+				),
+			}
+		)
 
 	meetings_list = []
 	for e in raw_events:
 		organizer = user_full_names.get(e.owner, e.owner or "User")
-		part_labels = event_participants_map.get(e.name, [contact_doc.full_name] if contact_doc.full_name else [])
-		meetings_list.append({
-			"activity_type": "meeting",
-			"name": e.name,
-			"title": e.subject or _("Meeting"),
-			"starts_on": str(e.starts_on),
-			"ends_on": str(e.ends_on),
-			"date": str(e.starts_on or e.creation),
-			"creation": str(e.creation),
-			"owner": e.owner,
-			"organizer_name": organizer,
-			"status": e.status or "Open",
-			"description": e.description or "",
-			"participants": part_labels,
-			"activity_title": _("Meeting scheduled"),
-		})
+		part_labels = event_participants_map.get(
+			e.name, [contact_doc.full_name] if contact_doc.full_name else []
+		)
+		meetings_list.append(
+			{
+				"activity_type": "meeting",
+				"name": e.name,
+				"title": e.subject or _("Meeting"),
+				"starts_on": str(e.starts_on),
+				"ends_on": str(e.ends_on),
+				"date": str(e.starts_on or e.creation),
+				"creation": str(e.creation),
+				"owner": e.owner,
+				"organizer_name": organizer,
+				"status": e.status or "Open",
+				"description": e.description or "",
+				"participants": part_labels,
+				"activity_title": _("Meeting scheduled"),
+			}
+		)
 
 	emails_list = []
 	all_activity_emails = []
@@ -527,7 +620,7 @@ def get_contact_activities(contact: str) -> dict[str, Any]:
 		snippet = clean_text[:140] + ("..." if len(clean_text) > 140 else "")
 
 		sender_display = c.sender_full_name or c.sender or "User"
-		is_incoming = (getattr(c, "sent_or_received", "") == "Received")
+		is_incoming = getattr(c, "sent_or_received", "") == "Received"
 		activity_title = (
 			_("Prospect replied to your email")
 			if is_incoming
@@ -570,25 +663,27 @@ def get_contact_activities(contact: str) -> dict[str, Any]:
 			title_st = f"{su.get('main_status')} ({su.get('sub_status')})"
 		else:
 			title_st = su.get("activity_status") or su.get("main_status")
-		status_updates_list.append({
-			"activity_type": "status_update",
-			"name": su["name"],
-			"contact": su["contact"],
-			"task": su.get("task"),
-			"main_status": su.get("main_status"),
-			"sub_status": su.get("sub_status"),
-			"connected_to": su.get("connected_to"),
-			"activity_status": su.get("activity_status"),
-			"next_action": su.get("next_action"),
-			"follow_up_date": str(su.get("follow_up_date") or ""),
-			"call_back_date": str(su.get("call_back_date") or ""),
-			"description": su.get("description") or "",
-			"date": str(su["creation"]),
-			"creation": str(su["creation"]),
-			"owner": su["owner"],
-			"author_name": author_name,
-			"activity_title": _("{0} updated status to {1}").format(author_name, title_st),
-		})
+		status_updates_list.append(
+			{
+				"activity_type": "status_update",
+				"name": su["name"],
+				"contact": su["contact"],
+				"task": su.get("task"),
+				"main_status": su.get("main_status"),
+				"sub_status": su.get("sub_status"),
+				"connected_to": su.get("connected_to"),
+				"activity_status": su.get("activity_status"),
+				"next_action": su.get("next_action"),
+				"follow_up_date": str(su.get("follow_up_date") or ""),
+				"call_back_date": str(su.get("call_back_date") or ""),
+				"description": su.get("description") or "",
+				"date": str(su["creation"]),
+				"creation": str(su["creation"]),
+				"owner": su["owner"],
+				"author_name": author_name,
+				"activity_title": _("{0} updated status to {1}").format(author_name, title_st),
+			}
+		)
 
 	# ---------------------------------------------------------
 	# COMBINE ALL CHRONOLOGICALLY (NEWEST FIRST)
@@ -618,7 +713,9 @@ def get_contact_activities(contact: str) -> dict[str, Any]:
 
 
 @frappe.whitelist()
-def add_contact_note(contact: str, title: str | None = None, content: str | None = None, pinned: int | bool = 0) -> dict[str, Any]:
+def add_contact_note(
+	contact: str, title: str | None = None, content: str | None = None, pinned: int | bool = 0
+) -> dict[str, Any]:
 	"""Create a new Note linked to a Contact."""
 	if not frappe.has_permission("Contact", "write", contact):
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
@@ -703,6 +800,7 @@ def log_contact_call(
 	if status == "Completed":
 		try:
 			from crm.api.daily_allocation import check_and_advance_task_to_in_progress
+
 			check_and_advance_task_to_in_progress(contact=contact, phone=phone_val)
 		except Exception as e:
 			frappe.logger().error(f"Error advancing task status: {e}")
@@ -726,7 +824,9 @@ def schedule_contact_meeting(
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
 
 	contact_doc = frappe.get_doc("Contact", contact)
-	contact_email = contact_doc.email_id or (contact_doc.email_ids[0].email_id if contact_doc.email_ids else "")
+	contact_email = contact_doc.email_id or (
+		contact_doc.email_ids[0].email_id if contact_doc.email_ids else ""
+	)
 
 	event = frappe.new_doc("Event")
 	event.subject = title
@@ -739,14 +839,21 @@ def schedule_contact_meeting(
 	event.reference_doctype = "Contact"
 	event.reference_docname = contact
 
-	event.append("event_participants", {
-		"reference_doctype": "Contact",
-		"reference_docname": contact,
-		"email": contact_email,
-	})
+	event.append(
+		"event_participants",
+		{
+			"reference_doctype": "Contact",
+			"reference_docname": contact,
+			"email": contact_email,
+		},
+	)
 
 	if participants:
-		part_list = participants if isinstance(participants, list) else [p.strip() for p in str(participants).split(",") if p.strip()]
+		part_list = (
+			participants
+			if isinstance(participants, list)
+			else [p.strip() for p in str(participants).split(",") if p.strip()]
+		)
 		for p in part_list:
 			if p != contact_email:
 				event.append("event_participants", {"email": p})
@@ -769,13 +876,17 @@ def send_contact_email(
 ) -> dict[str, Any]:
 	"""Disallow direct email sending from Contact detail page."""
 	frappe.throw(
-		_("Email composition from Contact detail page is disabled. Please send emails from My Tasks workspace."),
+		_(
+			"Email composition from Contact detail page is disabled. Please send emails from My Tasks workspace."
+		),
 		frappe.PermissionError,
 	)
 
 
 def ensure_contact_custom_fields():
 	"""Ensure custom_is_dropped, country, timezone, social links and lead columns exist in tabContact."""
+	if frappe.cache.get_value("crm_contact_custom_fields_ensured"):
+		return
 	try:
 		if (
 			not frappe.db.has_column("Contact", "custom_is_dropped")
@@ -787,7 +898,9 @@ def ensure_contact_custom_fields():
 			or not frappe.db.has_column("Contact", "custom_converted_lead")
 		):
 			from crm.install import add_contact_custom_fields
+
 			add_contact_custom_fields()
+		frappe.cache.set_value("crm_contact_custom_fields_ensured", 1, expires_in_sec=3600)
 	except Exception:
 		pass
 
@@ -796,14 +909,22 @@ def ensure_contact_custom_fields():
 def backfill_contact_country_and_timezone():
 	"""Populate custom_country and custom_timezone for contacts where available."""
 	ensure_contact_custom_fields()
-	from crm.api.daily_allocation import resolve_country_for_contact, get_timezone_for_country, format_timezone_label
-	contacts = frappe.db.sql("""
+	from crm.api.daily_allocation import (
+		resolve_country_for_contact,
+		get_timezone_for_country,
+		format_timezone_label,
+	)
+
+	contacts = frappe.db.sql(
+		"""
 		SELECT name, company_name, custom_country, custom_timezone
 		FROM `tabContact`
 		WHERE (custom_country IS NULL OR custom_country = '')
 		   OR (custom_timezone IS NULL OR custom_timezone = '')
 		LIMIT 200
-	""", as_dict=True)
+	""",
+		as_dict=True,
+	)
 
 	updated = 0
 	for c in contacts:
@@ -827,57 +948,36 @@ def backfill_contact_country_and_timezone():
 
 @frappe.whitelist()
 def get_contact_tab_counts() -> dict[str, Any]:
-	"""Dynamic counts for Unassigned, Assigned, Dropped contact tabs."""
+	"""Dynamic counts for Unassigned, Assigned, Dropped contact tabs in a single SQL query."""
 	ensure_contact_custom_fields()
 	user = frappe.session.user
-	from crm.api.security import is_admin_only, get_contact_permission_conditions
+	from crm.api.security import get_contact_permission_conditions, is_admin_only
+
 	is_admin = is_admin_only(user)
-
-	if is_admin:
-		unassigned_count = frappe.db.sql("""
-			SELECT COUNT(*) FROM `tabContact`
-			WHERE (custom_is_dropped = 0 OR custom_is_dropped IS NULL)
-			  AND (_assign IS NULL OR _assign = '' OR _assign = '[]')
-		""")[0][0]
-
-		assigned_count = frappe.db.sql("""
-			SELECT COUNT(*) FROM `tabContact`
-			WHERE (custom_is_dropped = 0 OR custom_is_dropped IS NULL)
-			  AND (_assign IS NOT NULL AND _assign != '' AND _assign != '[]')
-		""")[0][0]
-
-		dropped_count = frappe.db.sql("""
-			SELECT COUNT(*) FROM `tabContact`
-			WHERE custom_is_dropped = 1
-		""")[0][0]
-	else:
+	where_clause = ""
+	if not is_admin:
 		cond = get_contact_permission_conditions(user)
-		base_where = f"AND ({cond})" if cond else ""
+		if cond:
+			where_clause = f"WHERE ({cond})"
 
-		unassigned_count = frappe.db.sql(f"""
-			SELECT COUNT(*) FROM `tabContact`
-			WHERE (custom_is_dropped = 0 OR custom_is_dropped IS NULL)
-			  AND (_assign IS NULL OR _assign = '' OR _assign = '[]')
-			  {base_where}
-		""")[0][0]
-
-		assigned_count = frappe.db.sql(f"""
-			SELECT COUNT(*) FROM `tabContact`
-			WHERE (custom_is_dropped = 0 OR custom_is_dropped IS NULL)
-			  AND (_assign IS NOT NULL AND _assign != '' AND _assign != '[]')
-			  {base_where}
-		""")[0][0]
-
-		dropped_count = frappe.db.sql(f"""
-			SELECT COUNT(*) FROM `tabContact`
-			WHERE custom_is_dropped = 1
-			  {base_where}
-		""")[0][0]
+	row = frappe.db.sql(
+		f"""
+		SELECT
+			COALESCE(SUM(CASE WHEN (custom_is_dropped = 0 OR custom_is_dropped IS NULL)
+				AND (_assign IS NULL OR _assign = '' OR _assign = '[]') THEN 1 ELSE 0 END), 0) AS unassigned,
+			COALESCE(SUM(CASE WHEN (custom_is_dropped = 0 OR custom_is_dropped IS NULL)
+				AND (_assign IS NOT NULL AND _assign != '' AND _assign != '[]') THEN 1 ELSE 0 END), 0) AS assigned,
+			COALESCE(SUM(CASE WHEN custom_is_dropped = 1 THEN 1 ELSE 0 END), 0) AS dropped
+		FROM `tabContact`
+		{where_clause}
+		""",
+		as_dict=True,
+	)[0]
 
 	return {
-		"unassigned": unassigned_count,
-		"assigned": assigned_count,
-		"dropped": dropped_count,
+		"unassigned": int(row.unassigned or 0),
+		"assigned": int(row.assigned or 0),
+		"dropped": int(row.dropped or 0),
 		"is_admin": is_admin,
 	}
 
@@ -886,8 +986,12 @@ def get_contact_tab_counts() -> dict[str, Any]:
 def mark_contacts_dropped(names: Any, dropped: int = 1) -> dict[str, Any]:
 	"""Mark selected contacts as Dropped (dropped=1) or Restore them to Unassigned (dropped=0)."""
 	from crm.api.security import is_admin_or_manager
+
 	if not is_admin_or_manager():
-		frappe.throw(_("Permission denied. Only Administrator or Manager can mark contacts as dropped."), frappe.PermissionError)
+		frappe.throw(
+			_("Permission denied. Only Administrator or Manager can mark contacts as dropped."),
+			frappe.PermissionError,
+		)
 
 	if isinstance(names, str):
 		try:
@@ -909,6 +1013,7 @@ def mark_contacts_dropped(names: Any, dropped: int = 1) -> dict[str, Any]:
 				# Restoring to Unassigned: clear any assignments
 				try:
 					from frappe.desk.form import assign_to
+
 					assign_to.clear("Contact", name, ignore_permissions=True)
 				except Exception:
 					pass
@@ -954,7 +1059,9 @@ def create_prospect_status_update(
 		frappe.throw(_("Invalid Main Status. Must be one of: {0}").format(", ".join(valid_main)))
 
 	# Ensure doctype table exists and column sub_status exists
-	if not frappe.db.table_exists("CRM Prospect Status Update") or not frappe.db.has_column("CRM Prospect Status Update", "sub_status"):
+	if not frappe.db.table_exists("CRM Prospect Status Update") or not frappe.db.has_column(
+		"CRM Prospect Status Update", "sub_status"
+	):
 		frappe.reload_doc("fcrm", "doctype", "crm_prospect_status_update", force=True)
 		if not frappe.db.has_column("CRM Prospect Status Update", "sub_status"):
 			try:
@@ -970,9 +1077,17 @@ def create_prospect_status_update(
 	doc.description = description.strip()
 
 	if main_status == "Contacted":
-		valid_activities = ("Portfolio Sent", "Requirement Gathered", "Call Back", "Not Interested", "Follow Up")
+		valid_activities = (
+			"Portfolio Sent",
+			"Requirement Gathered",
+			"Call Back",
+			"Not Interested",
+			"Follow Up",
+		)
 		if activity_status and activity_status not in valid_activities:
-			frappe.throw(_("Invalid Activity Status. Must be one of: {0}").format(", ".join(valid_activities)))
+			frappe.throw(
+				_("Invalid Activity Status. Must be one of: {0}").format(", ".join(valid_activities))
+			)
 		doc.activity_status = activity_status or None
 		doc.sub_status = None
 		doc.next_action = next_action or None
@@ -983,7 +1098,9 @@ def create_prospect_status_update(
 		if not sub_status:
 			frappe.throw(_("Sub Status is required when Main Status is Not Contacted."))
 		if sub_status not in valid_subs:
-			frappe.throw(_("Invalid Sub Status for Not Contacted. Must be one of: {0}").format(", ".join(valid_subs)))
+			frappe.throw(
+				_("Invalid Sub Status for Not Contacted. Must be one of: {0}").format(", ".join(valid_subs))
+			)
 		doc.sub_status = sub_status
 		doc.activity_status = None
 		doc.next_action = None
@@ -994,7 +1111,9 @@ def create_prospect_status_update(
 		if not sub_status:
 			frappe.throw(_("Sub Status is required when Main Status is Not Valid."))
 		if sub_status not in valid_subs:
-			frappe.throw(_("Invalid Sub Status for Not Valid. Must be one of: {0}").format(", ".join(valid_subs)))
+			frappe.throw(
+				_("Invalid Sub Status for Not Valid. Must be one of: {0}").format(", ".join(valid_subs))
+			)
 		doc.sub_status = sub_status
 		doc.activity_status = None
 		doc.next_action = None
@@ -1091,22 +1210,24 @@ def get_prospect_status_history(contact: str) -> list[dict[str, Any]]:
 	history = []
 	for r in records:
 		author_name = frappe.db.get_value("User", r.owner, "full_name") or r.owner or "User"
-		history.append({
-			"name": r.name,
-			"contact": r.contact,
-			"task": r.task,
-			"main_status": r.main_status,
-			"sub_status": r.get("sub_status"),
-			"connected_to": r.connected_to,
-			"activity_status": r.activity_status,
-			"next_action": r.next_action,
-			"follow_up_date": str(r.follow_up_date) if r.follow_up_date else "",
-			"call_back_date": str(r.call_back_date) if r.call_back_date else "",
-			"description": r.description,
-			"creation": str(r.creation),
-			"owner": r.owner,
-			"author_name": author_name,
-		})
+		history.append(
+			{
+				"name": r.name,
+				"contact": r.contact,
+				"task": r.task,
+				"main_status": r.main_status,
+				"sub_status": r.get("sub_status"),
+				"connected_to": r.connected_to,
+				"activity_status": r.activity_status,
+				"next_action": r.next_action,
+				"follow_up_date": str(r.follow_up_date) if r.follow_up_date else "",
+				"call_back_date": str(r.call_back_date) if r.call_back_date else "",
+				"description": r.description,
+				"creation": str(r.creation),
+				"owner": r.owner,
+				"author_name": author_name,
+			}
+		)
 
 	return history
 
@@ -1124,12 +1245,16 @@ def convert_contact_to_lead(contact: str, task_name: str | None = None) -> dict[
 	contact_doc = frappe.get_doc("Contact", contact)
 
 	# 1. Check if already converted via custom_converted_lead
-	if getattr(contact_doc, "custom_converted_lead", None) and frappe.db.exists("CRM Lead", contact_doc.custom_converted_lead):
+	if getattr(contact_doc, "custom_converted_lead", None) and frappe.db.exists(
+		"CRM Lead", contact_doc.custom_converted_lead
+	):
 		return {
 			"success": True,
 			"already_converted": True,
 			"lead_name": contact_doc.custom_converted_lead,
-			"message": _("This prospect has already been converted to Lead {0}.").format(contact_doc.custom_converted_lead),
+			"message": _("This prospect has already been converted to Lead {0}.").format(
+				contact_doc.custom_converted_lead
+			),
 		}
 
 	# 2. Check if a Lead exists with the exact email
@@ -1150,7 +1275,9 @@ def convert_contact_to_lead(contact: str, task_name: str | None = None) -> dict[
 			lead_name = dl
 
 	if lead_name:
-		if hasattr(contact_doc, "custom_converted_lead") or frappe.db.has_column("Contact", "custom_converted_lead"):
+		if hasattr(contact_doc, "custom_converted_lead") or frappe.db.has_column(
+			"Contact", "custom_converted_lead"
+		):
 			frappe.db.set_value("Contact", contact, "custom_converted_lead", lead_name, update_modified=False)
 			frappe.db.commit()
 		return {
@@ -1188,7 +1315,12 @@ def convert_contact_to_lead(contact: str, task_name: str | None = None) -> dict[
 
 	# If organization, designation, email, or phone is empty on contact, fall back to task data
 	if task_name and frappe.db.exists("CRM Daily Allocation", task_name):
-		task_vals = frappe.db.get_value("CRM Daily Allocation", task_name, ["organization", "designation", "email", "mobile_no"], as_dict=True)
+		task_vals = frappe.db.get_value(
+			"CRM Daily Allocation",
+			task_name,
+			["organization", "designation", "email", "mobile_no"],
+			as_dict=True,
+		)
 		if task_vals:
 			if not org_name and task_vals.get("organization"):
 				org_name = task_vals["organization"]
@@ -1224,7 +1356,9 @@ def convert_contact_to_lead(contact: str, task_name: str | None = None) -> dict[
 	lead.insert(ignore_permissions=True)
 
 	# 4. Link back to Contact
-	if hasattr(contact_doc, "custom_converted_lead") or frappe.db.has_column("Contact", "custom_converted_lead"):
+	if hasattr(contact_doc, "custom_converted_lead") or frappe.db.has_column(
+		"Contact", "custom_converted_lead"
+	):
 		frappe.db.set_value("Contact", contact, "custom_converted_lead", lead.name, update_modified=False)
 
 	# Add Dynamic Link if not already present
@@ -1323,17 +1457,23 @@ def prevent_auto_contact_from_email_sync(doc, method=None):
 		)
 
 	import inspect
+
 	try:
 		for frame_info in inspect.stack()[1:10]:
 			filename = frame_info.filename.replace("\\", "/")
-			if "communication/communication.py" in filename and frame_info.function in ("get_contacts", "set_timeline_links"):
+			if "communication/communication.py" in filename and frame_info.function in (
+				"get_contacts",
+				"set_timeline_links",
+			):
 				frappe.throw(
 					_("Automatic contact creation from email synchronization is disabled in Smrikaam CRM."),
 					frappe.ValidationError,
 				)
 			if "email/receive.py" in filename:
 				frappe.throw(
-					_("Automatic contact creation from incoming email processing is disabled in Smrikaam CRM."),
+					_(
+						"Automatic contact creation from incoming email processing is disabled in Smrikaam CRM."
+					),
 					frappe.ValidationError,
 				)
 	except frappe.ValidationError:

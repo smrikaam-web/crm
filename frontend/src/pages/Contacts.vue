@@ -212,31 +212,28 @@ function onListReload() {
   viewControls.value?.reload?.()
 }
 
+let realtimeReloadTimer = null
 function onContactsRealtimeUpdate() {
-  fetchTabCounts()
-  viewControls.value?.reload?.()
+  clearTimeout(realtimeReloadTimer)
+  realtimeReloadTimer = setTimeout(() => {
+    fetchTabCounts()
+    viewControls.value?.reload?.()
+  }, 300)
 }
 
 onMounted(() => {
   fetchTabCounts()
-  call('crm.api.contact.backfill_contact_country_and_timezone').catch(() => {})
   if ($socket) {
     $socket.on('crm_tasks_updated', onContactsRealtimeUpdate)
   }
 })
 
 onBeforeUnmount(() => {
+  clearTimeout(realtimeReloadTimer)
   if ($socket) {
     $socket.off('crm_tasks_updated', onContactsRealtimeUpdate)
   }
 })
-
-watch(
-  () => contacts.value?.data,
-  () => {
-    fetchTabCounts()
-  },
-)
 
 const tabs = computed(() => [
   {

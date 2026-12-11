@@ -64,6 +64,16 @@
           </Tooltip>
         </template>
       </Link>
+      <!-- Processing Status Banner -->
+      <div
+        v-if="loading"
+        class="mt-3 flex items-center gap-2 rounded-lg border border-outline-gray-2 bg-surface-gray-2 px-3 py-2 text-xs font-medium text-ink-gray-7"
+      >
+        <span
+          class="inline-block size-3.5 animate-spin rounded-full border-2 border-ink-gray-4 border-t-ink-gray-8"
+        />
+        <span>{{ processingMessage }}</span>
+      </div>
     </template>
     <template #actions>
       <div class="flex justify-between items-center gap-2">
@@ -72,6 +82,7 @@
           <Button
             variant="subtle"
             :label="__('Cancel')"
+            :disabled="loading"
             @click="
               () => {
                 assignees = [...oldAssignees]
@@ -81,7 +92,9 @@
           />
           <Button
             variant="solid"
-            :label="__('Update')"
+            :label="loading ? __('Assigning...') : __('Update')"
+            :loading="loading"
+            :disabled="loading"
             @click="updateAssignees()"
           />
         </div>
@@ -95,8 +108,8 @@ import UserAvatar from '@/components/UserAvatar.vue'
 import Link from '@/components/Controls/Link.vue'
 import { usersStore } from '@/stores/users'
 import { useTelemetry } from '@framework/ui/telemetry'
-import { Tooltip, call } from 'frappe-ui'
-import { ref, onMounted } from 'vue'
+import { Tooltip, call, toast } from 'frappe-ui'
+import { computed, ref, onMounted } from 'vue'
 
 const props = defineProps({
   doc: { type: Object, default: null },
@@ -111,9 +124,26 @@ const assignees = defineModel('assignees', { type: Array, default: () => [] })
 const oldAssignees = ref([])
 
 const error = ref('')
+const loading = ref(false)
 
 const { users, getUser } = usersStore()
 const { capture } = useTelemetry()
+
+const doctypeLabel = computed(() => {
+  const map = {
+    Contact: 'contact',
+    'CRM Lead': 'lead',
+    'CRM Deal': 'deal',
+    'CRM Task': 'task',
+  }
+  return map[props.doctype] || 'record'
+})
+
+const processingMessage = computed(() => {
+  const count = props.docs?.size || (props.doc?.name ? 1 : 0)
+  const noun = count === 1 ? doctypeLabel.value : `${doctypeLabel.value}s`
+  return __('Assigning {0} {1}...', [count, noun])
+})
 
 const removeValue = (value) => {
   assignees.value = assignees.value.filter(
@@ -134,6 +164,9 @@ const addValue = (value) => {
 }
 
 async function updateAssignees() {
+  if (loading.value) return
+  error.value = ''
+
   const removedAssignees = oldAssignees.value
     .filter(
       (assignee) => !assignees.value.find((a) => a.name === assignee.name),
@@ -146,42 +179,95 @@ async function updateAssignees() {
     )
     .map((assignee) => assignee.name)
 
-  if (removedAssignees.length) {
-    await call('crm.api.doc.remove_assignments', {
-      doctype: props.doctype,
-      name: props.doc.name,
-      assignees: JSON.stringify(removedAssignees),
-    })
-  }
-
   const affectedNames = props.docs?.size
     ? Array.from(props.docs)
     : props.doc?.name
       ? [props.doc.name]
       : []
 
-  if (addedAssignees.length) {
-    if (props.docs.size) {
-      capture('bulk_assign_to', { doctype: props.doctype })
-      await call('frappe.desk.form.assign_to.add_multiple', {
-        doctype: props.doctype,
-        name: JSON.stringify(Array.from(props.docs)),
-        assign_to: addedAssignees,
-        bulk_assign: true,
-        re_assign: true,
-      })
-      emit('reload', affectedNames)
-    } else {
-      capture('assign_to', { doctype: props.doctype })
-      await call('frappe.desk.form.assign_to.add', {
+  if (!removedAssignees.length && !addedAssignees.length) {
+    show.value = false
+    return
+  }
+
+  loading.value = true
+  try {
+    if (removedAssignees.length && props.doc?.name) {
+      await call('crm.api.doc.remove_assignments', {
         doctype: props.doctype,
         name: props.doc.name,
-        assign_to: addedAssignees,
+        assignees: JSON.stringify(removedAssignees),
       })
+    }
+
+    if (addedAssignees.length) {
+      if (props.docs?.size) {
+        capture('bulk_assign_to', { doctype: props.doctype })
+        const requestId = `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
+        const res = await call('crm.api.doc.bulk_assign_documents', {
+          doctype: props.doctype,
+          names: JSON.stringify(affectedNames),
+          assign_to: JSON.stringify(addedAssignees),
+          request_id: requestId,
+          re_assign: true,
+        })
+
+        const assignedCount = res?.assigned || 0
+        const skippedCount = res?.skipped || 0
+        const failedCount = res?.failed || 0
+        const targetNames = (res?.assigned_to_names || []).join(', ')
+        const noun =
+          affectedNames.length === 1
+            ? doctypeLabel.value
+            : `${doctypeLabel.value}s`
+
+        if (failedCount > 0) {
+          toast.warning(
+            __('{0} {1} assigned successfully. {2} failed.', [
+              assignedCount,
+              noun,
+              failedCount,
+            ]),
+          )
+        } else if (assignedCount > 0) {
+          toast.success(
+            __('{0} {1} successfully assigned to {2}.', [
+              assignedCount,
+              noun,
+              targetNames || addedAssignees.join(', '),
+            ]),
+          )
+        } else if (skippedCount > 0) {
+          toast.info(
+            __('{0} {1} already assigned to {2}.', [
+              skippedCount,
+              noun,
+              targetNames || addedAssignees.join(', '),
+            ]),
+          )
+        }
+
+        emit('reload', affectedNames)
+      } else {
+        capture('assign_to', { doctype: props.doctype })
+        await call('frappe.desk.form.assign_to.add', {
+          doctype: props.doctype,
+          name: props.doc.name,
+          assign_to: addedAssignees,
+        })
+        emit('reload', affectedNames)
+      }
+    } else if (removedAssignees.length) {
       emit('reload', affectedNames)
     }
+
+    show.value = false
+  } catch (err) {
+    error.value =
+      err?.messages?.[0] || err?.message || __('Failed to update assignees.')
+  } finally {
+    loading.value = false
   }
-  show.value = false
 }
 
 onMounted(() => {

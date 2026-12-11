@@ -60,32 +60,19 @@ frappe.provide("frappe.listview_settings");
 							names: unique_names,
 							force_send: false,
 						},
-						freeze: true,
-						freeze_message: __("Sending {0} selected email(s)...", [unique_names.length]),
 						callback: (r) => {
-							listview._bulk_send_in_progress = false;
-							frappe.hide_progress();
-							if (r && r.message) {
-								const res = r.message;
-								let msg = __(
-									"Processed {0} email(s):<br>• <b>{1}</b> successfully sent<br>• <b>{2}</b> skipped<br>• <b>{3}</b> failed",
-									[res.total_selected, res.sent, res.skipped, res.failed]
-								);
-								if (res.skipped > 0 && res.details?.skipped?.length) {
-									const skipReasons = res.details.skipped
-										.map((s) => `${s.name}: ${s.reason}`)
-										.slice(0, 5)
-										.join("<br>");
-									msg += `<br><br><small class="text-muted">${skipReasons}</small>`;
-								}
-								frappe.msgprint({
-									title: __("Bulk Email Queue Send Complete"),
-									indicator: res.failed > 0 ? "orange" : "green",
-									message: msg,
-								});
+							const res = r && r.message;
+							if (!res) {
+								listview._bulk_send_in_progress = false;
+								frappe.hide_progress();
+								return;
 							}
-							listview.clear_checked_items();
-							listview.refresh();
+
+							if (res.queued && res.job_token) {
+								track_bulk_queue_job(listview, res.job_token, res.eligible || unique_names.length);
+							} else {
+								finish_bulk_queue_send(listview, res);
+							}
 						},
 						error: () => {
 							listview._bulk_send_in_progress = false;
@@ -93,13 +80,87 @@ frappe.provide("frappe.listview_settings");
 							frappe.msgprint({
 								title: __("Bulk Send Failed"),
 								indicator: "red",
-								message: __("An error occurred while processing the queued emails."),
+								message: __("An error occurred while initiating the queued email send."),
 							});
 						},
 					});
 				}
 			);
 		};
+
+		function finish_bulk_queue_send(listview, res) {
+			listview._bulk_send_in_progress = false;
+			frappe.hide_progress();
+			let msg = __(
+				"Processed {0} email(s):<br>• <b>{1}</b> successfully sent<br>• <b>{2}</b> skipped<br>• <b>{3}</b> failed",
+				[res.total_selected || res.eligible || 0, res.sent || 0, res.skipped || 0, res.failed || 0]
+			);
+			if (res.skipped > 0 && res.details?.skipped?.length) {
+				const skipReasons = res.details.skipped
+					.map((s) => `${s.name}: ${s.reason}`)
+					.slice(0, 5)
+					.join("<br>");
+				msg += `<br><br><small class="text-muted">${skipReasons}</small>`;
+			}
+			frappe.msgprint({
+				title: __("Bulk Email Queue Send Complete"),
+				indicator: res.failed > 0 ? "orange" : "green",
+				message: msg,
+			});
+			listview.clear_checked_items();
+			listview.refresh();
+		}
+
+		function track_bulk_queue_job(listview, job_token, total_eligible) {
+			let finished = false;
+			let poll_timer = null;
+
+			const cleanup = () => {
+				if (poll_timer) {
+					clearInterval(poll_timer);
+					poll_timer = null;
+				}
+				frappe.realtime?.off?.("crm_email_queue_bulk_progress", on_progress);
+				frappe.realtime?.off?.("crm_email_queue_bulk_complete", on_complete);
+			};
+
+			const on_progress = (data) => {
+				if (!data || data.job_token !== job_token || finished) return;
+				frappe.show_progress(
+					__("Sending Emails"),
+					data.processed || 0,
+					data.eligible || total_eligible,
+					__("Sent {0}, Failed {1}...", [data.sent || 0, data.failed || 0])
+				);
+			};
+
+			const on_complete = (data) => {
+				if (!data || data.job_token !== job_token || finished) return;
+				finished = true;
+				cleanup();
+				finish_bulk_queue_send(listview, data);
+			};
+
+			frappe.realtime?.on?.("crm_email_queue_bulk_progress", on_progress);
+			frappe.realtime?.on?.("crm_email_queue_bulk_complete", on_complete);
+
+			poll_timer = setInterval(() => {
+				if (finished) return;
+				frappe.call({
+					method: "crm.api.daily_allocation.get_bulk_email_queue_status",
+					args: { job_token },
+					callback: (r) => {
+						const data = r && r.message;
+						if (!data || finished) return;
+						if (data.done) {
+							on_complete(data);
+						} else {
+							on_progress(data);
+						}
+					},
+				});
+			}, 2500);
+		}
 
 		listview.page.add_actions_menu_item(
 			__("Send Selected"),

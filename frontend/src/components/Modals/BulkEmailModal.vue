@@ -1,9 +1,5 @@
 <template>
-  <Dialog
-    v-model:open="show"
-    :title="__('Bulk Email')"
-    size="xl"
-  >
+  <Dialog v-model:open="show" :title="__('Bulk Email')" size="xl">
     <template #default>
       <div class="space-y-3.5">
         <VisualEmailEditor
@@ -108,7 +104,10 @@ const sampleContactName = computed(() => {
   if (Array.isArray(props.selectedValues) && props.selectedValues.length) {
     return props.selectedValues[0]
   }
-  if (props.selectedValues && typeof props.selectedValues[Symbol.iterator] === 'function') {
+  if (
+    props.selectedValues &&
+    typeof props.selectedValues[Symbol.iterator] === 'function'
+  ) {
     for (const val of props.selectedValues) {
       return val
     }
@@ -179,6 +178,19 @@ async function submitBulkEmail() {
       is_branded: isBranded.value,
     })
 
+    if (res.queued && res.job_token) {
+      toast.info(
+        __(
+          'Bulk email queued for {0} recipient(s). Processing in background...',
+          [res.total || items.length],
+        ),
+      )
+      pollBulkEmailJob(res.job_token)
+      show.value = false
+      emit('reload')
+      return
+    }
+
     if (res.sent > 0) {
       toast.success(
         __('Successfully sent email to {0} recipient(s).', [res.sent]),
@@ -186,8 +198,13 @@ async function submitBulkEmail() {
     }
     if (res.skipped > 0) {
       toast.warning(
-        __('Skipped {0} recipient(s) without email.', [res.skipped]),
+        __('Skipped {0} recipient(s) (missing/invalid or duplicate email).', [
+          res.skipped,
+        ]),
       )
+    }
+    if (res.failed > 0) {
+      toast.error(__('{0} recipient(s) failed to queue.', [res.failed]))
     }
     show.value = false
     emit('reload')
@@ -197,5 +214,42 @@ async function submitBulkEmail() {
   } finally {
     sending.value = false
   }
+}
+
+function pollBulkEmailJob(jobToken) {
+  let attempts = 0
+  const maxAttempts = 120
+  const timer = setInterval(async () => {
+    attempts += 1
+    if (attempts > maxAttempts) {
+      clearInterval(timer)
+      return
+    }
+    try {
+      const status = await call(
+        'crm.api.daily_allocation.get_bulk_email_status',
+        { job_token: jobToken },
+      )
+      if (status?.done) {
+        clearInterval(timer)
+        if (status.sent > 0) {
+          toast.success(__('Bulk email finished: {0} queued.', [status.sent]))
+        }
+        if (status.skipped > 0) {
+          toast.warning(
+            __('Skipped {0} recipient(s) (missing/invalid/duplicate email).', [
+              status.skipped,
+            ]),
+          )
+        }
+        if (status.failed > 0) {
+          toast.error(__('{0} recipient(s) failed.', [status.failed]))
+        }
+        emit('reload')
+      }
+    } catch {
+      clearInterval(timer)
+    }
+  }, 2500)
 }
 </script>
