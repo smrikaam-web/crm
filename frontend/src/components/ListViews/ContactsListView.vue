@@ -17,7 +17,7 @@
     @update:selections="(selections) => emit('selectionsChanged', selections)"
   >
     <ListHeader
-      class="mx-3 sm:mx-5"
+      class="border-b border-slate-200/80 bg-white px-4 py-1 text-[12px] font-medium text-[#475569] dark:border-outline-gray-7 dark:bg-surface-gray-9 dark:text-ink-gray-4"
       @columnWidthUpdated="emit('columnWidthUpdated')"
     >
       <ListHeaderItem
@@ -41,7 +41,7 @@
     </ListHeader>
     <ListRows
       v-slot="{ column, item, row }"
-      class="mx-3 sm:mx-5"
+      class="contacts-list-rows px-2 sm:px-3 divide-y divide-slate-100 dark:divide-outline-gray-7"
       :rows="rows"
       doctype="Contact"
     >
@@ -66,7 +66,7 @@
           <div v-else-if="column.key === 'full_name'">
             <Avatar
               v-if="item.label"
-              class="flex items-center"
+              class="flex items-center ring-1 ring-slate-200/70 dark:ring-outline-gray-7"
               :image="item.image"
               :label="item.image_label"
               size="sm"
@@ -75,14 +75,14 @@
           <div v-else-if="column.key === 'company_name'">
             <Avatar
               v-if="item.label"
-              class="flex items-center"
+              class="flex items-center ring-1 ring-slate-200/70 dark:ring-outline-gray-7"
               :image="item.logo"
               :label="item.label"
               size="sm"
             />
           </div>
           <div v-else-if="column.key === 'mobile_no' && item">
-            <PhoneIcon class="h-4 w-4" />
+            <PhoneIcon class="h-3.5 w-3.5 text-[#64748b] dark:text-ink-gray-4" />
           </div>
         </template>
         <template #default="{ label }">
@@ -92,7 +92,7 @@
               item &&
               item.timeAgo
             "
-            class="truncate text-base"
+            class="truncate text-[13px] text-[#475569] dark:text-ink-gray-3"
           >
             <Tooltip :text="item.label">
               <div>{{ item.timeAgo }}</div>
@@ -132,20 +132,20 @@
             class="flex flex-col min-w-0 py-0.5"
           >
             <span
-              class="truncate font-semibold text-ink-gray-9 dark:text-ink-white"
+              class="truncate text-[13px] font-semibold text-[#102a50] dark:text-ink-white"
             >
               {{ item?.label || '—' }}
             </span>
             <span
               v-if="item?.company_name"
-              class="truncate text-xs text-ink-gray-5 dark:text-ink-gray-4"
+              class="truncate text-[11px] text-[#64748b] dark:text-ink-gray-4"
             >
               {{ item.company_name }}
             </span>
           </div>
           <div
             v-else-if="label || (typeof item === 'string' && item)"
-            class="truncate text-base"
+            class="truncate text-[13px] text-[#334155] dark:text-ink-gray-2"
           >
             {{ getLabel(label || item, column) }}
           </div>
@@ -166,7 +166,7 @@
   <ListFooter
     v-if="pageLengthCount"
     v-model="pageLengthCount"
-    class="border-t px-3 py-2 sm:px-5"
+    class="border-t border-slate-200/80 bg-white px-5 py-3 dark:border-outline-gray-7 dark:bg-surface-gray-9"
     :options="{
       rowCount: options.rowCount,
       totalCount: options.totalCount,
@@ -272,3 +272,23 @@ defineExpose({
   ),
 })
 </script>
+
+<style scoped>
+.contacts-list-rows :deep(> div) {
+  transition: background-color 150ms ease;
+}
+
+.contacts-list-rows :deep(> div:hover) {
+  background-color: rgba(241, 245, 249, 0.7);
+}
+
+.contacts-list-rows :deep(.avatar > div) {
+  background-color: #e8f0fe;
+  color: #1e3a8a;
+  font-weight: 600;
+}
+
+:global(.dark) .contacts-list-rows :deep(> div:hover) {
+  background-color: rgba(30, 41, 59, 0.5);
+}
+</style>
