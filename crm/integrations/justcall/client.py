@@ -139,7 +139,8 @@ class JustCallClient:
 		"""Fetch all phone numbers from JustCall v2.1 /phone-numbers endpoint."""
 		numbers: list[dict] = []
 		next_url: str | None = "phone-numbers"
-		params: dict | None = {"per_page": per_page, "page": 1}
+		# JustCall v2.1 pagination is 0-indexed (page=0 is the first page)
+		params: dict | None = {"per_page": per_page, "page": 0}
 
 		for _page_guard in range(20):
 			if not next_url:
@@ -147,14 +148,15 @@ class JustCallClient:
 			payload = self._request("GET", next_url, params=params)
 			batch = self._extract_phone_numbers_batch(payload)
 			numbers.extend(batch)
-			next_url = payload.get("next_page_link") or None
+			pagination = payload.get("pagination") if isinstance(payload.get("pagination"), dict) else {}
+			next_url = payload.get("next_page_link") or pagination.get("next_page_link") or None
 			params = None  # next_page_link already includes query string
 
 		return numbers
 
 	def test_connection(self) -> list[dict]:
 		"""Verify API credentials by fetching phone numbers from JustCall."""
-		payload = self._request("GET", "phone-numbers", params={"per_page": 10, "page": 1})
+		payload = self._request("GET", "phone-numbers", params={"per_page": 10, "page": 0})
 		return self._extract_phone_numbers_batch(payload)
 
 	def initiate_call(self, to_number: str, from_number: str | None = None) -> dict:
