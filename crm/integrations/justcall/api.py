@@ -153,6 +153,57 @@ def test_connection():
 		}
 
 
+def _parse_call_capabilities(item: dict) -> tuple[int, int]:
+	"""Derive (supports_incoming, supports_outgoing) from a JustCall phone number payload."""
+	raw_caps = item.get("capabilities")
+	caps = raw_caps if isinstance(raw_caps, dict) else {}
+
+	default_in = True
+	default_out = True
+
+	if isinstance(raw_caps, list):
+		lowered = [str(c).strip().lower() for c in raw_caps]
+		has_in = any("inbound" in c or "incoming" in c for c in lowered)
+		has_out = any("outbound" in c or "outgoing" in c for c in lowered)
+		if has_in or has_out:
+			default_in = has_in
+			default_out = has_out
+		else:
+			has_call = any(c in ("call", "voice") for c in lowered)
+			default_in = has_call
+			default_out = has_call
+	elif "call" in caps or "voice" in caps:
+		raw_call = caps.get("call") if "call" in caps else caps.get("voice")
+		if isinstance(raw_call, bool | int):
+			default_in = bool(raw_call)
+			default_out = bool(raw_call)
+		else:
+			call_cap = str(raw_call or "").strip().lower()
+			if not call_cap:
+				default_in = True
+				default_out = True
+			elif call_cap in ("false", "0", "no", "none", "disabled", "inactive", "off"):
+				default_in = False
+				default_out = False
+			elif "inbound" in call_cap or "outbound" in call_cap:
+				default_in = "inbound" in call_cap
+				default_out = "outbound" in call_cap
+			else:
+				# Values like "Enabled", "Active", "Yes", "True", "Call", "Voice" enable both directions
+				default_in = True
+				default_out = True
+
+	in_val = caps.get(
+		"incoming",
+		caps.get("inbound", item.get("incoming_calls", item.get("inbound", default_in))),
+	)
+	out_val = caps.get(
+		"outgoing",
+		caps.get("outbound", item.get("outgoing_calls", item.get("outbound", default_out))),
+	)
+	return int(bool(in_val)), int(bool(out_val))
+
+
 @frappe.whitelist()
 def sync_phone_numbers():
 	"""Synchronize phone numbers from JustCall v2.1 API into CRM JustCall Number."""
@@ -183,16 +234,7 @@ def sync_phone_numbers():
 		if not ext_id or not phone:
 			continue
 
-		caps = item.get("capabilities") if isinstance(item.get("capabilities"), dict) else {}
-		call_cap = str(caps.get("call") or "").lower()
-		default_in = "inbound" in call_cap if call_cap else True
-		default_out = "outbound" in call_cap if call_cap else True
-		supports_in = int(
-			bool(caps.get("incoming", item.get("incoming_calls", item.get("inbound", default_in))))
-		)
-		supports_out = int(
-			bool(caps.get("outgoing", item.get("outgoing_calls", item.get("outbound", default_out))))
-		)
+		supports_in, supports_out = _parse_call_capabilities(item)
 		raw_country = item.get("country_code") or item.get("country") or ""
 		if isinstance(raw_country, dict):
 			raw_country = raw_country.get("code") or raw_country.get("name") or ""
