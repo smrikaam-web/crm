@@ -39,7 +39,11 @@
     "leaflet-draw": "^1.0.4",
     "leaflet.locatecontrol": "^0.89.0",
     "lodash": "^4.18.1",
+<<<<<<< HEAD
     "marked": "^15.0.12",
+=======
+    "lowlight": "^3.3.0",
+>>>>>>> 385c32680 (fix: resolve lowlight dependency in Frappe CRM build)
     "mime": "^4.0.1",
     "pinia": "^2.0.33",
     "socket.io-client": "^4.7.2",

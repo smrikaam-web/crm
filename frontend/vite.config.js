@@ -116,6 +116,7 @@ export default defineConfig(() => {
         '@codemirror/language',
         '@codemirror/search',
         'marked',
+        'lowlight',
       ],
     },
     optimizeDeps: {
