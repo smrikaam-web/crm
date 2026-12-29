@@ -99,6 +99,26 @@ class TestJustCallIntegration(FrappeTestCase):
 			self.assertEqual(synced_row["phone_number"], "+12025550142")
 			self.assertEqual(synced_row["country"], "US")
 
+	def test_phone_number_sync_boolean_and_enabled_call_capabilities(self):
+		from crm.integrations.justcall.api import _parse_call_capabilities
+
+		self.assertEqual(
+			_parse_call_capabilities({"capabilities": {"call": True, "sms": True, "mms": True}}),
+			(1, 1),
+		)
+		self.assertEqual(
+			_parse_call_capabilities({"capabilities": {"call": "Enabled", "sms": "Enabled"}}),
+			(1, 1),
+		)
+		self.assertEqual(
+			_parse_call_capabilities({"capabilities": {"call": "Inbound Only"}}),
+			(1, 0),
+		)
+		self.assertEqual(
+			_parse_call_capabilities({"capabilities": {"call": False}}),
+			(0, 0),
+		)
+
 	def test_phone_number_sync_and_capabilities_and_admin_controls(self):
 		mock_resp = MagicMock(status_code=200)
 		mock_resp.json.return_value = {
