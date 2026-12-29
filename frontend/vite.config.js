@@ -121,6 +121,7 @@ export default defineConfig(() => {
         'prosemirror-transform',
         '@codemirror/view',
         'marked',
+        'lowlight',
       ],
     },
     optimizeDeps: {
