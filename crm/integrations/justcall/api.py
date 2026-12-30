@@ -5,7 +5,14 @@ import json
 
 import frappe
 from crm.integrations.api import get_contact_by_phone_number
-from crm.integrations.justcall.client import JustCallAPIError, JustCallClient, verify_webhook_signature
+from crm.integrations.justcall.client import (
+	JustCallAPIError,
+	JustCallClient,
+	build_dialer_url,
+	mask_phone_number,
+	normalize_e164_phone,
+	verify_webhook_signature,
+)
 from frappe import _
 from frappe.utils import get_datetime, now_datetime
 
@@ -261,7 +268,7 @@ def sync_phone_numbers():
 		if not supports_out:
 			frappe.logger("justcall").warning(
 				"Synced JustCall number %s (%s) with supports_outgoing=0 (supports_incoming=%s, capabilities=%r)",
-				phone,
+				mask_phone_number(phone),
 				ext_id,
 				supports_in,
 				item.get("capabilities"),
@@ -439,6 +446,17 @@ def initiate_call(
 			"message": _("No active JustCall business phone number is configured."),
 		}
 
+	# Validate destination phone number and build official JustCall Slim Dialer URL
+	normalized_to = normalize_e164_phone(to_number)
+	try:
+		dialer_url = build_dialer_url(to_number)
+	except JustCallAPIError as exc:
+		return {
+			"ok": False,
+			"error_code": exc.code,
+			"message": str(exc),
+		}
+
 	# Verify chosen number is active if synced in CRM JustCall Number
 	if frappe.db.exists("CRM JustCall Number", {"phone_number": chosen_from}):
 		num_row = frappe.db.get_value(
@@ -456,7 +474,7 @@ def initiate_call(
 		if num_row and not num_row.supports_outgoing:
 			frappe.logger("justcall").warning(
 				"Blocked outbound call using JustCall number %s (is_active=%s, supports_outgoing=%s)",
-				chosen_from,
+				mask_phone_number(chosen_from),
 				num_row.is_active,
 				num_row.supports_outgoing,
 			)
@@ -469,20 +487,7 @@ def initiate_call(
 				).format(chosen_from),
 			}
 
-	try:
-		client = JustCallClient.from_settings(require_enabled=True)
-		resp = client.initiate_call(to_number=to_number, from_number=chosen_from)
-	except JustCallAPIError as exc:
-		return {
-			"ok": False,
-			"error_code": exc.code,
-			"message": str(exc),
-		}
-
-	call_data = resp.get("data") if isinstance(resp.get("data"), dict) else resp
-	external_id = str(
-		call_data.get("call_sid") or call_data.get("id") or f"jc_{frappe.generate_hash(length=12)}"
-	)
+	external_id = f"jc_{frappe.generate_hash(length=12)}"
 
 	call_log = frappe.new_doc("CRM Call Log")
 	call_log.id = external_id
@@ -491,7 +496,7 @@ def initiate_call(
 	call_log.type = "Outgoing"
 	call_log.status = "Initiated"
 	setattr(call_log, "from", chosen_from)
-	call_log.to = to_number
+	call_log.to = normalized_to
 	call_log.business_number = chosen_from
 	call_log.caller = frappe.session.user
 	call_log.start_time = now_datetime()
@@ -501,7 +506,7 @@ def initiate_call(
 		call_log.reference_docname = reference_docname
 		call_log.link_with_reference_doc(reference_doctype, reference_docname)
 	else:
-		ref_doctype, ref_name, _matched = _resolve_matched_reference(to_number)
+		ref_doctype, ref_name, _matched = _resolve_matched_reference(normalized_to)
 		if ref_doctype and ref_name:
 			call_log.reference_doctype = ref_doctype
 			call_log.reference_docname = ref_name
@@ -514,20 +519,26 @@ def initiate_call(
 		{
 			"call_id": call_log.name,
 			"status": call_log.status,
+			"mode": "dialer_url",
 			"from": chosen_from,
-			"to": to_number,
+			"to": normalized_to,
 		},
 		user=frappe.session.user,
 	)
 
 	return {
 		"ok": True,
+		"mode": "dialer_url",
+		"dialer_url": dialer_url,
 		"call_id": call_log.name,
 		"external_id": external_id,
 		"status": call_log.status,
 		"from": chosen_from,
-		"to": to_number,
+		"to": normalized_to,
 		"provider": "JustCall",
+		"reference_doctype": call_log.reference_doctype,
+		"reference_docname": call_log.reference_docname,
+		"message": _("JustCall dialer opened. Sign in to JustCall if prompted to place the call."),
 	}
 
 

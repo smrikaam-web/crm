@@ -19,7 +19,14 @@ from crm.integrations.justcall.api import (
 	toggle_number_status,
 	webhook,
 )
-from crm.integrations.justcall.client import verify_webhook_signature
+from crm.integrations.justcall.client import (
+	JustCallAPIError,
+	JustCallClient,
+	build_dialer_url,
+	mask_phone_number,
+	normalize_e164_phone,
+	verify_webhook_signature,
+)
 from crm.tests import CRMTestCase as FrappeTestCase
 
 
@@ -304,6 +311,34 @@ class TestJustCallIntegration(FrappeTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			sync_phone_numbers()
 
+	def test_dialer_url_generation_and_log_redaction(self):
+		self.assertEqual(normalize_e164_phone("+1 (779) 382-2391"), "+17793822391")
+		self.assertEqual(normalize_e164_phone("0017793822391"), "+17793822391")
+		self.assertEqual(normalize_e164_phone("17793822391"), "+17793822391")
+		self.assertEqual(normalize_e164_phone("abc"), "")
+		self.assertEqual(normalize_e164_phone("123"), "")
+
+		self.assertEqual(
+			build_dialer_url("+1 779-382-2391"),
+			"https://app.justcall.io/dialer?numbers=%2B17793822391",
+		)
+		with self.assertRaises(JustCallAPIError) as ctx:
+			build_dialer_url("not-a-phone")
+		self.assertEqual(ctx.exception.code, "INVALID_PHONE_NUMBER")
+
+		# Redact phone numbers for logs
+		self.assertEqual(mask_phone_number("+17793822391"), "****2391")
+		self.assertEqual(mask_phone_number("123"), "****")
+		self.assertEqual(mask_phone_number(""), "***")
+
+		# Ensure deprecated POST /v2.1/calls is never called
+		client = JustCallClient("jc_test_key", "jc_test_secret")
+		with patch("crm.integrations.justcall.client.requests.request") as req_mock:
+			with self.assertRaises(JustCallAPIError) as err_ctx:
+				client.initiate_call(to_number="+14155559999", from_number="+14155550111")
+			self.assertEqual(err_ctx.exception.code, "UNSUPPORTED_ENDPOINT")
+			req_mock.assert_not_called()
+
 	def test_provider_selection_and_outgoing_call_initiation(self):
 		enabled = is_call_integration_enabled()
 		self.assertIn("twilio", enabled["integrations"])
@@ -327,29 +362,50 @@ class TestJustCallIntegration(FrappeTestCase):
 			}
 		).insert(ignore_permissions=True)
 
-		mock_call_resp = MagicMock(status_code=200)
-		mock_call_resp.json.return_value = {"data": {"id": 998877, "call_sid": "JC_CALL_998877"}}
+		# Create Lead to verify reference linking
+		lead = frappe.get_doc(
+			{
+				"doctype": "CRM Lead",
+				"first_name": "Jordan",
+				"last_name": "Lee",
+				"mobile_no": "+14155559999",
+			}
+		).insert(ignore_permissions=True)
 
-		with patch("crm.integrations.justcall.client.requests.request", return_value=mock_call_resp):
-			res = initiate_call(to_number="+14155559999", from_number="+14155550111")
-			self.assertTrue(res["ok"])
-			self.assertEqual(res["provider"], "JustCall")
-			self.assertEqual(res["status"], "Initiated")
+		# Must NOT invoke HTTP POST /v2.1/calls
+		with patch("crm.integrations.justcall.client.requests.request") as req_mock:
+			res = initiate_call(
+				to_number="+1 (415) 555-9999",
+				from_number="+14155550111",
+				reference_doctype="CRM Lead",
+				reference_docname=lead.name,
+			)
+			req_mock.assert_not_called()
 
-		log = frappe.get_doc("CRM Call Log", "JC_CALL_998877")
+		self.assertTrue(res["ok"])
+		self.assertEqual(res["provider"], "JustCall")
+		self.assertEqual(res["mode"], "dialer_url")
+		self.assertEqual(res["status"], "Initiated")
+		self.assertEqual(res["dialer_url"], "https://app.justcall.io/dialer?numbers=%2B14155559999")
+		self.assertEqual(res["reference_doctype"], "CRM Lead")
+		self.assertEqual(res["reference_docname"], lead.name)
+
+		log = frappe.get_doc("CRM Call Log", res["call_id"])
 		self.assertEqual(log.telephony_medium, "JustCall")
 		self.assertEqual(log.type, "Outgoing")
+		self.assertEqual(log.status, "Initiated")
 		self.assertEqual(getattr(log, "from"), "+14155550111")
 		self.assertEqual(log.to, "+14155559999")
 		self.assertEqual(log.business_number, "+14155550111")
+		self.assertEqual(log.reference_doctype, "CRM Lead")
+		self.assertEqual(log.reference_docname, lead.name)
 
-		# Failure does NOT fall back to Twilio
-		fail_resp = MagicMock(status_code=403)
-		fail_resp.json.return_value = {"message": "Trial limit reached"}
-		with patch("crm.integrations.justcall.client.requests.request", return_value=fail_resp):
-			res_fail = initiate_call(to_number="+14155559998", from_number="+14155550111")
-			self.assertFalse(res_fail["ok"])
-			self.assertEqual(res_fail["error_code"], "PLAN_OR_PERMISSION_DENIED")
+		# Invalid phone number is rejected without HTTP call
+		with patch("crm.integrations.justcall.client.requests.request") as req_mock:
+			res_invalid = initiate_call(to_number="invalid", from_number="+14155550111")
+			req_mock.assert_not_called()
+		self.assertFalse(res_invalid["ok"])
+		self.assertEqual(res_invalid["error_code"], "INVALID_PHONE_NUMBER")
 
 	def test_webhook_signature_verification_dedup_incoming_and_out_of_order(self):
 		webhook_url = "https://crm.example.com/api/method/crm.integrations.justcall.api.webhook"

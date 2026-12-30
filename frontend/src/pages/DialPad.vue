@@ -701,6 +701,10 @@ import {
   validateCallerIdsResponse,
   selectDefaultCallerId,
 } from '@/utils/twilioCall'
+import {
+  buildJustCallDialerUrl,
+  openJustCallDialerPopup,
+} from '@/utils/justcallDialer'
 
 const {
   state,
@@ -946,7 +950,16 @@ function dialProspect(item, e) {
   }
   if (selectedProvider.value === 'JustCall') {
     inputNumber.value = phone
-    startJustCall(phone)
+    const reference =
+      item?.reference_doctype && item?.reference_docname
+        ? {
+            doctype: item.reference_doctype,
+            docname: item.reference_docname,
+          }
+        : item?.doctype && item?.name
+          ? { doctype: item.doctype, docname: item.name }
+          : null
+    startJustCall(phone, reference)
     return
   }
   if (!selectedCallerId.value?.number) {
@@ -978,27 +991,58 @@ function handleNotesInput() {
   }, 400)
 }
 
-async function startJustCall(toNumber) {
+async function startJustCall(toNumber, reference = null) {
   if (!selectedJustCallNumber.value) {
     toast.error(__('Please select an active JustCall business phone number.'))
     return
   }
+  const dialerUrl = buildJustCallDialerUrl(toNumber)
+  if (!dialerUrl) {
+    toast.error(
+      __('Please enter a valid phone number (7 to 15 digits) in E.164 format.'),
+    )
+    return
+  }
+
+  // Open the JustCall Slim Dialer popup synchronously inside the user click event
+  const popupResult = openJustCallDialerPopup(dialerUrl)
+  if (popupResult.blocked) {
+    toast.warning(
+      __(
+        'Browser blocked the JustCall dialer popup. Please allow popups for this site and try again.',
+      ),
+    )
+  }
+
   try {
     const res = await call('crm.integrations.justcall.api.initiate_call', {
       to_number: toNumber,
       from_number: selectedJustCallNumber.value,
+      reference_doctype: reference?.doctype || undefined,
+      reference_docname: reference?.docname || undefined,
     })
     if (!res?.ok) {
+      try {
+        popupResult.popup?.close?.()
+      } catch {
+        // ignore cross-origin close errors
+      }
       toast.error(res?.message || __('JustCall call initiation failed.'))
       return
     }
-    toast.success(
-      __('JustCall call initiated ({0} -> {1})', [
-        res.from || selectedJustCallNumber.value,
-        toNumber,
-      ]),
-    )
+    if (!popupResult.blocked) {
+      toast.success(
+        __(
+          'JustCall dialer opened. Sign in to JustCall if prompted to place the call.',
+        ),
+      )
+    }
   } catch (err) {
+    try {
+      popupResult.popup?.close?.()
+    } catch {
+      // ignore cross-origin close errors
+    }
     toast.error(
       err?.messages?.[0] ||
         err?.message ||

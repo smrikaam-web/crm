@@ -3,6 +3,7 @@
 
 import hashlib
 import hmac
+import re
 from urllib.parse import quote
 
 import requests
@@ -11,7 +12,45 @@ import frappe
 from frappe import _
 
 JUSTCALL_API_BASE_URL = "https://api.justcall.io/v2.1"
+JUSTCALL_DIALER_URL = "https://app.justcall.io/dialer"
 DEFAULT_TIMEOUT_SECONDS = 15
+
+
+def mask_phone_number(phone: str | None) -> str:
+	"""Redact phone numbers for safe logging, keeping only the last 4 digits."""
+	digits = re.sub(r"\D", "", str(phone or ""))
+	if not digits:
+		return "***"
+	if len(digits) <= 4:
+		return "****"
+	return f"****{digits[-4:]}"
+
+
+def normalize_e164_phone(phone: str | None) -> str:
+	"""Normalize a phone string into E.164 format (+<digits>) or return empty string if invalid."""
+	raw = str(phone or "").strip()
+	if not raw:
+		return ""
+	# Strip common formatting characters
+	cleaned = re.sub(r"[\s().-]", "", raw)
+	if cleaned.startswith("00") and len(cleaned) > 2:
+		cleaned = "+" + cleaned[2:]
+	if not re.fullmatch(r"\+?\d{7,15}", cleaned):
+		return ""
+	return cleaned if cleaned.startswith("+") else f"+{cleaned}"
+
+
+def build_dialer_url(to_number: str) -> str:
+	"""Build the official JustCall Slim Dialer URL for an E.164 destination number."""
+	normalized = normalize_e164_phone(to_number)
+	if not normalized:
+		raise JustCallAPIError(
+			_("Please provide a valid phone number (7 to 15 digits) in E.164 format."),
+			status_code=400,
+			code="INVALID_PHONE_NUMBER",
+		)
+	encoded = quote(normalized, safe="")
+	return f"{JUSTCALL_DIALER_URL}?numbers={encoded}"
 
 
 class JustCallAPIError(Exception):
@@ -160,11 +199,15 @@ class JustCallClient:
 		return self._extract_phone_numbers_batch(payload)
 
 	def initiate_call(self, to_number: str, from_number: str | None = None) -> dict:
-		"""Initiate an outbound call via JustCall v2.1 /calls endpoint."""
-		body = {"contact_number": to_number}
-		if from_number:
-			body["justcall_number"] = from_number
-		return self._request("POST", "calls", json_body=body)
+		"""Deprecated: JustCall v2.1 has no standard REST POST /v2.1/calls endpoint."""
+		raise JustCallAPIError(
+			_(
+				"JustCall API v2.1 does not support initiating standard outbound calls via POST /v2.1/calls. "
+				"Use the official JustCall Slim Dialer URL scheme instead."
+			),
+			status_code=405,
+			code="UNSUPPORTED_ENDPOINT",
+		)
 
 	def get_call(self, call_id: str) -> dict:
 		"""Fetch call details by external JustCall call ID."""
