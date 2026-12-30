@@ -102,22 +102,156 @@ class TestJustCallIntegration(FrappeTestCase):
 	def test_phone_number_sync_boolean_and_enabled_call_capabilities(self):
 		from crm.integrations.justcall.api import _parse_call_capabilities
 
+		# Boolean values
 		self.assertEqual(
 			_parse_call_capabilities({"capabilities": {"call": True, "sms": True, "mms": True}}),
 			(1, 1),
 		)
 		self.assertEqual(
+			_parse_call_capabilities({"capabilities": {"call": False}}),
+			(0, 0),
+		)
+
+		# Generic string capability values
+		self.assertEqual(
 			_parse_call_capabilities({"capabilities": {"call": "Enabled", "sms": "Enabled"}}),
 			(1, 1),
 		)
+		self.assertEqual(
+			_parse_call_capabilities({"capabilities": {"call": "Yes", "sms": "Yes", "mms": "No"}}),
+			(1, 1),
+		)
+		self.assertEqual(
+			_parse_call_capabilities({"capabilities": {"call": "Disabled"}}),
+			(0, 0),
+		)
+		self.assertEqual(
+			_parse_call_capabilities({"capabilities": {"call": "No"}}),
+			(0, 0),
+		)
+		self.assertEqual(
+			_parse_call_capabilities({"capabilities": {"call": "Inactive"}}),
+			(0, 0),
+		)
+		self.assertEqual(
+			_parse_call_capabilities({"capabilities": {"call": ""}}),
+			(0, 0),
+		)
+
+		# Directional string capability values
 		self.assertEqual(
 			_parse_call_capabilities({"capabilities": {"call": "Inbound Only"}}),
 			(1, 0),
 		)
 		self.assertEqual(
-			_parse_call_capabilities({"capabilities": {"call": False}}),
+			_parse_call_capabilities({"capabilities": {"call": "Outbound Only"}}),
+			(0, 1),
+		)
+		self.assertEqual(
+			_parse_call_capabilities({"capabilities": {"call": "Inbound & Outbound"}}),
+			(1, 1),
+		)
+
+		# Explicit directional overrides (strings and booleans)
+		self.assertEqual(
+			_parse_call_capabilities({"capabilities": {"incoming": "true", "outgoing": "false"}}),
+			(1, 0),
+		)
+		self.assertEqual(
+			_parse_call_capabilities({"capabilities": {"incoming": "disabled", "outgoing": "enabled"}}),
+			(0, 1),
+		)
+		self.assertEqual(
+			_parse_call_capabilities({"capabilities": {"call": True, "outgoing": False}}),
+			(1, 0),
+		)
+		self.assertEqual(
+			_parse_call_capabilities({"capabilities": {"call": "Enabled", "outbound": "No"}}),
+			(1, 0),
+		)
+
+		# Numeric values and unknown values
+		self.assertEqual(
+			_parse_call_capabilities({"capabilities": {"call": 1}}),
+			(1, 1),
+		)
+		self.assertEqual(
+			_parse_call_capabilities({"capabilities": {"call": 0}}),
 			(0, 0),
 		)
+		self.assertEqual(
+			_parse_call_capabilities({"capabilities": {"call": "unrecognized_state"}}),
+			(0, 0),
+		)
+
+		# List format
+		self.assertEqual(
+			_parse_call_capabilities({"capabilities": ["call", "sms"]}),
+			(1, 1),
+		)
+		self.assertEqual(
+			_parse_call_capabilities({"capabilities": ["inbound", "sms"]}),
+			(1, 0),
+		)
+		self.assertEqual(
+			_parse_call_capabilities({"capabilities": ["outbound"]}),
+			(0, 1),
+		)
+		self.assertEqual(
+			_parse_call_capabilities({"capabilities": ["sms", "mms"]}),
+			(0, 0),
+		)
+
+		# Top-level directional fields
+		self.assertEqual(
+			_parse_call_capabilities({"incoming_calls": "yes", "outgoing_calls": "no"}),
+			(1, 0),
+		)
+
+		# Missing, empty, and partial capability responses must not assume outbound/inbound
+		self.assertEqual(_parse_call_capabilities({}), (0, 0))
+		self.assertEqual(_parse_call_capabilities({"capabilities": None}), (0, 0))
+		self.assertEqual(_parse_call_capabilities({"capabilities": {}}), (0, 0))
+		self.assertEqual(_parse_call_capabilities({"capabilities": {"sms": True}}), (0, 0))
+		self.assertEqual(_parse_call_capabilities({"capabilities": {"incoming": True}}), (1, 0))
+		self.assertEqual(_parse_call_capabilities({"capabilities": {"outgoing": True}}), (0, 1))
+		self.assertEqual(_parse_call_capabilities({"incoming_calls": "yes"}), (1, 0))
+		self.assertEqual(_parse_call_capabilities({"outgoing_calls": "yes"}), (0, 1))
+
+	def test_outbound_call_rejects_disabled_and_inbound_only_numbers(self):
+		frappe.get_doc(
+			{
+				"doctype": "CRM JustCall Number",
+				"external_id": "jc_in_only",
+				"phone_number": "+14155550222",
+				"country": "US",
+				"number_type": "Local",
+				"is_active": 1,
+				"supports_incoming": 1,
+				"supports_outgoing": 0,
+			}
+		).insert(ignore_permissions=True)
+
+		res_in_only = initiate_call(to_number="+14155559999", from_number="+14155550222")
+		self.assertFalse(res_in_only["ok"])
+		self.assertEqual(res_in_only["error_code"], "OUTGOING_NOT_SUPPORTED")
+
+		frappe.get_doc(
+			{
+				"doctype": "CRM JustCall Number",
+				"external_id": "jc_inactive",
+				"phone_number": "+14155550333",
+				"country": "US",
+				"number_type": "Local",
+				"is_active": 0,
+				"supports_incoming": 1,
+				"supports_outgoing": 1,
+			}
+		).insert(ignore_permissions=True)
+
+		res_inactive = initiate_call(to_number="+14155559999", from_number="+14155550333")
+		self.assertFalse(res_inactive["ok"])
+		self.assertEqual(res_inactive["error_code"], "NUMBER_DISABLED")
 
 	def test_phone_number_sync_and_capabilities_and_admin_controls(self):
 		mock_resp = MagicMock(status_code=200)

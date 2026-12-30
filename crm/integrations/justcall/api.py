@@ -153,13 +153,39 @@ def test_connection():
 		}
 
 
+def _capability_enabled(value, direction: str) -> bool:
+	"""Safely interpret JustCall capability values for a call direction."""
+	if isinstance(value, bool):
+		return value
+	if isinstance(value, (int, float)):
+		return value != 0
+	if value is None:
+		return False
+
+	text = str(value).strip().lower()
+	if text in ("true", "1", "yes", "enabled", "active", "on", "both", "call", "voice"):
+		return True
+	if text in ("false", "0", "no", "none", "disabled", "inactive", "off", ""):
+		return False
+
+	has_in = "inbound" in text or "incoming" in text
+	has_out = "outbound" in text or "outgoing" in text
+	if has_in or has_out:
+		return has_in if direction == "incoming" else has_out
+
+	frappe.logger("justcall").warning(
+		"Unrecognized JustCall capability value %r for direction %s", value, direction
+	)
+	return False
+
+
 def _parse_call_capabilities(item: dict) -> tuple[int, int]:
 	"""Derive (supports_incoming, supports_outgoing) from a JustCall phone number payload."""
 	raw_caps = item.get("capabilities")
 	caps = raw_caps if isinstance(raw_caps, dict) else {}
 
-	default_in = True
-	default_out = True
+	default_in = False
+	default_out = False
 
 	if isinstance(raw_caps, list):
 		lowered = [str(c).strip().lower() for c in raw_caps]
@@ -169,29 +195,13 @@ def _parse_call_capabilities(item: dict) -> tuple[int, int]:
 			default_in = has_in
 			default_out = has_out
 		else:
-			has_call = any(c in ("call", "voice") for c in lowered)
+			has_call = any(c in ("call", "voice", "both") for c in lowered)
 			default_in = has_call
 			default_out = has_call
 	elif "call" in caps or "voice" in caps:
 		raw_call = caps.get("call") if "call" in caps else caps.get("voice")
-		if isinstance(raw_call, bool | int):
-			default_in = bool(raw_call)
-			default_out = bool(raw_call)
-		else:
-			call_cap = str(raw_call or "").strip().lower()
-			if not call_cap:
-				default_in = True
-				default_out = True
-			elif call_cap in ("false", "0", "no", "none", "disabled", "inactive", "off"):
-				default_in = False
-				default_out = False
-			elif "inbound" in call_cap or "outbound" in call_cap:
-				default_in = "inbound" in call_cap
-				default_out = "outbound" in call_cap
-			else:
-				# Values like "Enabled", "Active", "Yes", "True", "Call", "Voice" enable both directions
-				default_in = True
-				default_out = True
+		default_in = _capability_enabled(raw_call, "incoming")
+		default_out = _capability_enabled(raw_call, "outgoing")
 
 	in_val = caps.get(
 		"incoming",
@@ -201,7 +211,11 @@ def _parse_call_capabilities(item: dict) -> tuple[int, int]:
 		"outgoing",
 		caps.get("outbound", item.get("outgoing_calls", item.get("outbound", default_out))),
 	)
-	return int(bool(in_val)), int(bool(out_val))
+
+	return (
+		int(_capability_enabled(in_val, "incoming")),
+		int(_capability_enabled(out_val, "outgoing")),
+	)
 
 
 @frappe.whitelist()
@@ -243,6 +257,15 @@ def sync_phone_numbers():
 		line_name = str(
 			item.get("justcall_line_name") or item.get("friendly_name") or item.get("friendly_number") or ""
 		).strip()
+
+		if not supports_out:
+			frappe.logger("justcall").warning(
+				"Synced JustCall number %s (%s) with supports_outgoing=0 (supports_incoming=%s, capabilities=%r)",
+				phone,
+				ext_id,
+				supports_in,
+				item.get("capabilities"),
+			)
 
 		if frappe.db.exists("CRM JustCall Number", ext_id):
 			doc = frappe.get_doc("CRM JustCall Number", ext_id)
@@ -431,12 +454,19 @@ def initiate_call(
 				"message": _("Selected JustCall number {0} is currently disabled.").format(chosen_from),
 			}
 		if num_row and not num_row.supports_outgoing:
+			frappe.logger("justcall").warning(
+				"Blocked outbound call using JustCall number %s (is_active=%s, supports_outgoing=%s)",
+				chosen_from,
+				num_row.is_active,
+				num_row.supports_outgoing,
+			)
 			return {
 				"ok": False,
 				"error_code": "OUTGOING_NOT_SUPPORTED",
-				"message": _("Selected JustCall number {0} does not support outgoing calls.").format(
-					chosen_from
-				),
+				"message": _(
+					"Selected JustCall number {0} does not support outgoing calls. "
+					"Re-sync JustCall numbers in JustCall Settings if outbound calling is enabled on your account."
+				).format(chosen_from),
 			}
 
 	try:
