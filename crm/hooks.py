@@ -336,9 +336,6 @@ doc_events = {
 			"crm.automation.events.on_deal_update",
 		],
 	},
-	"CRM Lead": {
-		"on_update": ["crm.automation.events.on_lead_update"],
-	},
 	"Sales Order": {
 		"before_validate": [
 			"crm.fcrm.doctype.erpnext_crm_settings.erpnext_crm_settings.create_customer_on_sales_order"
